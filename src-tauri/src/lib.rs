@@ -11,7 +11,9 @@ mod peaks;
 mod state;
 mod vlc;
 
-use tauri::{Emitter, Manager};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use tauri::Emitter;
+use tauri::Manager;
 
 use state::AppState;
 
@@ -23,6 +25,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Err(error) = vlc::initialize(app.handle()) {
                 eprintln!("[PAU◉TA] no se pudo inicializar libVLC: {error}");
             }
+            // Windows/Linux: abrir un archivo por doble clic llega como
+            // argumento de línea de comandos. En macOS el evento `Opened`
+            // completa la misma ruta más abajo.
             if let Some(path) = startup_file() {
                 if let Ok(mut pending) = app.state::<AppState>().pending_open.lock() {
                     *pending = Some(path);
@@ -89,14 +94,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             peaks::media_peaks,
         ])
         .build(tauri::generate_context!())?;
-    app.run(|app_handle, event| {
-        if let tauri::RunEvent::Opened { urls } = event {
-            for url in urls {
-                if let Ok(path) = url.to_file_path() {
-                    if let Ok(mut pending) = app_handle.state::<AppState>().pending_open.lock() {
-                        *pending = Some(path.clone());
+    app.run(|_app_handle, _event| {
+        // `RunEvent::Opened` solo existe en macOS/iOS. En Windows y Linux la
+        // apertura por doble clic se resuelve con `startup_file()`.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            if let tauri::RunEvent::Opened { urls } = _event {
+                for url in urls {
+                    if let Ok(path) = url.to_file_path() {
+                        if let Ok(mut pending) =
+                            _app_handle.state::<AppState>().pending_open.lock()
+                        {
+                            *pending = Some(path.clone());
+                        }
+                        let _ = _app_handle
+                            .emit("pauta:open-path", path.to_string_lossy().into_owned());
                     }
-                    let _ = app_handle.emit("pauta:open-path", path.to_string_lossy().into_owned());
                 }
             }
         }

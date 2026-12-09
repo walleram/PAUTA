@@ -371,7 +371,7 @@ pub(crate) fn settings_for(raw: Option<&str>) -> Result<LegacySettings, String> 
     match raw {
         Some(value) => LegacySettings::parse(value).map_err(|error| error.to_string()),
         None => LegacySettings::from_bytes(include_bytes!(
-            "../../../_referencia_original/settings"
+            "../../assets/default_settings"
         ))
         .map_err(|error| error.to_string()),
     }
