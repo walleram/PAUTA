@@ -19,6 +19,7 @@ import {
 } from "../data/demo";
 import { analyzeLocally, initialSnapshot, markKey, updateSnapshotMark } from "../lib/analysis";
 import { planAgendaLocally } from "../lib/agenda";
+import { sanitizeScriptText } from "../lib/script";
 import {
   agendaPlan,
   dubcardBuild,
@@ -283,7 +284,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const pushHistory = useCallback(
     (value: string, coalesce: boolean) => {
-      if (value === scriptText) return;
+      const normalized = sanitizeScriptText(value);
+      if (normalized === scriptText) return;
       let stack = historyRef.current;
       let index = historyIndexRef.current;
       if (index < stack.length - 1) {
@@ -291,9 +293,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       const now = Date.now();
       if (coalesce && index > 0 && now - lastHistoryAtRef.current < 450) {
-        stack[index] = value;
+        stack[index] = normalized;
       } else {
-        stack.push(value);
+        stack.push(normalized);
         index += 1;
       }
       if (stack.length > 100) {
@@ -303,7 +305,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       historyRef.current = stack;
       historyIndexRef.current = index;
       lastHistoryAtRef.current = now;
-      setScriptTextState(value);
+      setScriptTextState(normalized);
       setSaveState("dirty");
       setHistoryVersion((version) => version + 1);
     },
@@ -554,9 +556,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const resetProject = useCallback((title: string, subtitle: string, script: string) => {
+    const normalized = sanitizeScriptText(script);
     setProjectTitle(title);
     setProjectSubtitle(subtitle);
-    setScriptTextState(script);
+    setScriptTextState(normalized);
     setTeam({ director: "", assistant: "", translator: "", mixer: "" });
     setFps("25");
     setDropFrame(false);
@@ -569,7 +572,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProjectPath(null);
     setSaveState("saved");
     setHasProject(true);
-    resetHistory(script);
+    resetHistory(normalized);
   }, [resetHistory]);
 
   const newProject = useCallback(() => {
@@ -580,7 +583,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const loadDemo = useCallback(() => {
     setProjectTitle(demoProject.title);
     setProjectSubtitle(demoProject.subtitle);
-    setScriptTextState(demoScript);
+    setScriptTextState(sanitizeScriptText(demoScript));
     setTeam(demoProject.team);
     setFps(demoProject.fps);
     setDropFrame(demoProject.dropFrame);
@@ -594,7 +597,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProjectPath(null);
     setSaveState("saved");
     setHasProject(true);
-    resetHistory(demoScript);
+    resetHistory(sanitizeScriptText(demoScript));
     notify("Proyecto de ejemplo cargado · listo para probar sin afectar a tu trabajo");
   }, [notify, resetHistory]);
 
@@ -657,7 +660,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (typeof data.fps === "string") setFps(data.fps);
         if (typeof data.dropFrame === "boolean") setDropFrame(data.dropFrame);
         if (typeof data.settings === "string") setSettingsContent(data.settings);
-        setScriptTextState(data.script);
+        setScriptTextState(sanitizeScriptText(data.script));
         setCast(Array.isArray(data.cast) ? (data.cast as CastMember[]) : []);
         setTakeStates(
           data.takeStates && typeof data.takeStates === "object"
@@ -676,7 +679,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setProjectPath(path);
         setSaveState("saved");
         setHasProject(true);
-        resetHistory(data.script);
+        resetHistory(sanitizeScriptText(data.script));
         notify(path ? `Proyecto cargado: ${path}` : "Proyecto cargado");
         return true;
       } catch (error) {
@@ -750,7 +753,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       setProjectTitle(entry.title);
       setProjectSubtitle(entry.subtitle);
-      setScriptTextState(entry.script);
+      setScriptTextState(sanitizeScriptText(entry.script));
       setCast(entry.cast);
       setTakeStates(entry.takeStates);
       setMarks(entry.marks);
@@ -762,7 +765,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setSettingsContent(entry.settingsContent || "");
       setHasProject(true);
       setSaveState("dirty");
-      resetHistory(entry.script);
+      resetHistory(sanitizeScriptText(entry.script));
       notify(`Backup restaurado · ${new Date(entry.savedAt).toLocaleString()}`);
     },
     [backups, notify],
@@ -860,7 +863,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
     setFps(project.fps || "25");
     setDropFrame(Boolean(project.dropFrame));
-    setScriptTextState(project.script || "");
+    setScriptTextState(sanitizeScriptText(project.script || ""));
     setSettingsContent(project.settings || "");
     setCast(
       (project.cast || []).map((member) => ({
@@ -899,7 +902,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setActiveTakeKey("1");
     setSaveState("saved");
     setHasProject(true);
-    resetHistory(project.script || "");
+    resetHistory(sanitizeScriptText(project.script || ""));
   }, [resetHistory]);
 
   const buildExportRequest = useCallback(

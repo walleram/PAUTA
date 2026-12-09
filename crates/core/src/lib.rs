@@ -66,11 +66,11 @@ pub use importers::{
 };
 pub use legacy_files::{ActorList, LegacyFileError, MacroBank, MacroEntry, MacroList};
 pub use parser::{
-    parentheticals, parse_script, parse_subtitle_text, short_timecodes, sync_marks,
-    CharacterDelimiter, CharacterLine, NewlineStyle, Parenthetical, ParseOptions, RawTimecode,
-    RollMarker, Script, ScriptDocument, ScriptError, ScriptLine, ScriptLineKind, ScriptWarning,
-    ShortTimecode, SubtitleParts, SyncMark, Take, TakeHeader, TimecodeLine, WarningKind,
-    LEGACY_SEPARATOR,
+    parentheticals, parse_script, parse_subtitle_text, sanitize_script_text, short_timecodes,
+    sync_marks, CharacterDelimiter, CharacterLine, NewlineStyle, Parenthetical, ParseOptions,
+    RawTimecode, RollMarker, Script, ScriptDocument, ScriptError, ScriptLine, ScriptLineKind,
+    ScriptWarning, ShortTimecode, SubtitleParts, SyncMark, Take, TakeHeader, TimecodeLine,
+    WarningKind, LEGACY_SEPARATOR,
 };
 pub use production::{CastIndex, CastMember, ProductionSummary, Project};
 pub use revision::{effective_indices, RevisionError, RevisionPolicy, TakeKey};

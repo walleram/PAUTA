@@ -19,13 +19,17 @@ export function realFps(fps: number): number {
   return Number.isFinite(fps) && fps > 0 ? fps : 25;
 }
 
+/** Comprueba si el texto tiene forma de timecode completo (`HH:MM:SS[:FF]`). */
+export function isValidTimecode(value: string | undefined): boolean {
+  return /^\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?$/.test(value?.trim() ?? "");
+}
+
 /**
  * Conversión única TC → frames. La usan el editor y el reproductor VLC.
  * El TC se interpreta con el framerate nominal (24/25/30) y, si procede, se
  * descuentan los frames de drop-frame.
  */
-export function timecodeToFrames(value: string | undefined, options: TimecodeOptions): number {
-  if (!value) return 0;
+export function timecodeToFrames(value: string | undefined, options: TimecodeOptions): number {  if (!value) return 0;
   const parts = value.replace(";", ":").split(":");
   if (parts.length < 3) return 0;
   const hours = Number(parts[0] ?? 0);

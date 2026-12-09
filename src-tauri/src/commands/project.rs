@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pauta_core::{decode_cp1252, decode_legacy};
+use pauta_core::{decode_cp1252, decode_legacy, sanitize_script_text};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -135,7 +135,7 @@ fn load_script_path(path: &Path) -> Result<ScriptFileDto, String> {
     if extension == "mr2" {
         let bytes = fs::read(path).map_err(|error| format!("no se pudo leer el .mr2: {error}"))?;
         let metadata = decode_legacy(&bytes)
-            .map(|decoded| decoded.text)
+            .map(|decoded| sanitize_script_text(&decoded.text))
             .map_err(|error| format!("codificación no válida en .mr2: {error}"))?;
         let title = first_quoted_line(&metadata).unwrap_or_else(|| stem.clone());
         let text_path = resolve_mr2_text_path(path, &metadata)
@@ -150,10 +150,10 @@ fn load_script_path(path: &Path) -> Result<ScriptFileDto, String> {
 
     let bytes = fs::read(path).map_err(|error| format!("no se pudo leer el guion: {error}"))?;
     let (text, kind) = if extension == "rtf" {
-        (rtf_to_text(&bytes), "rtf".to_owned())
+        (sanitize_script_text(&rtf_to_text(&bytes)), "rtf".to_owned())
     } else {
         let decoded = decode_legacy(&bytes)
-            .map(|decoded| decoded.text)
+            .map(|decoded| sanitize_script_text(&decoded.text))
             .map_err(|error| format!("codificación no válida: {error}"))?;
         (decoded, "text".to_owned())
     };
@@ -412,7 +412,7 @@ fn rtf_to_text(bytes: &[u8]) -> String {
         }
     }
 
-    let normalized = output.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = sanitize_script_text(&output);
     let mut lines: Vec<&str> = normalized.split('\n').map(str::trim_end).collect();
     while lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
@@ -482,5 +482,28 @@ mod tests {
         assert!(dto.text.contains("TAKE #1"), "texto: {}", &dto.text[..dto.text.len().min(200)]);
         assert!(dto.text.contains("*"), "faltan personajes");
         assert_eq!(dto.kind, "mr2");
+    }
+
+    #[test]
+    fn golden_rtf_loads_all_takes_without_control_characters() {
+        let path = examples_root()
+            .join("GOLDEN AXE_S1_E01")
+            .join("GOLDEN AXE 101 PRE")
+            .join("GOLDEN AXE 101 PRE. TEXTO.rtf");
+        let bytes = std::fs::read(&path).expect("leer rtf");
+        let text = sanitize_script_text(&rtf_to_text(&bytes));
+        assert!(text.contains("TAKE #3"));
+        assert!(text.contains("TAKE #57"));
+        assert!(!text.contains('\u{0000}'), "el texto conserva un NUL");
+        for ch in text.chars() {
+            assert!(
+                !ch.is_control() || ch == '\n' || ch == '\t',
+                "control inesperado U+{:04X}",
+                ch as u32
+            );
+        }
+        let script = pauta_core::parse_script(&text, &pauta_core::ParseOptions::default());
+        assert_eq!(script.take_count(), 57);
+        assert!(script.takes.iter().all(|take| take.timecode.is_none()));
     }
 }

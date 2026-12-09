@@ -1,4 +1,4 @@
-import { addSecondsToTimecode, parseTimecode } from "./timecode";
+import { addSecondsToTimecode, isValidTimecode, parseTimecode } from "./timecode";
 
 export type TakeMode = "SOLO TC" | "REPLACE TC" | "OFF";
 export type ShortTcMode = "seconds" | "minutes";
@@ -8,6 +8,8 @@ export interface MacroContext {
   selectionStart: number;
   selectionEnd: number;
   currentTc: string;
+  /** TC actual del vídeo, independiente del TC del take activo. */
+  captureTc: string;
   fps: string;
   dropFrame: boolean;
   nextTake: number;
@@ -16,12 +18,20 @@ export interface MacroContext {
   /** La tecla `.` inserta `(SS)` o `(MM:SS)` según el botón AÑADIR minuto. */
   shortTcMode: ShortTcMode;
   insertMacros: Array<{ id: string; text: string; appendTab: boolean }>;
+  /** Take activo seleccionado en el editor (aunque aún no tenga TC). */
+  activeTakeKey?: string;
+  activeTakeTc?: string;
+  /** Índice 0-based de la línea de cabecera del take activo. */
+  activeTakeHeaderLine?: number;
+  nextTakeKey?: string;
+  nextTakeHeaderLine?: number;
 }
 
 export type MacroAction =
   | { type: "seek"; tc: string }
   | { type: "clipboard"; text: string }
-  | { type: "mode"; mode: TakeMode };
+  | { type: "mode"; mode: TakeMode }
+  | { type: "select-take"; key: string };
 
 export interface MacroResult {
   text: string;
@@ -38,6 +48,52 @@ function replaceRange(text: string, start: number, end: number, value: string): 
 } {
   const next = `${text.slice(0, start)}${value}${text.slice(end)}`;
   return { text: next, caret: start + value.length };
+}
+
+/** Inicio absoluto de una línea 0-based. */
+function lineStartAt(text: string, line: number): number {
+  let position = 0;
+  for (let index = 0; index < line; index += 1) {
+    const next = text.indexOf("\n", position);
+    if (next < 0) return text.length;
+    position = next + 1;
+  }
+  return position;
+}
+
+/**
+ * Captura el TC actual del vídeo en el take activo cuando todavía no tiene TC.
+ * Inserta la línea de TC justo debajo de la cabecera `TAKE #N` y deja el cursor
+ * en el siguiente take para encadenar la captura.
+ */
+function captureTcInActiveTake(context: MacroContext): MacroResult | null {
+  if (
+    !context.activeTakeKey ||
+    (context.activeTakeTc && isValidTimecode(context.activeTakeTc)) ||
+    context.activeTakeHeaderLine === undefined
+  ) {
+    return null;
+  }
+  const headerStart = lineStartAt(context.text, context.activeTakeHeaderLine);
+  const lineEnd = context.text.indexOf("\n", headerStart);
+  const insertAt = lineEnd === -1 ? context.text.length : lineEnd + 1;
+  const block = lineEnd === -1 ? `\n${context.captureTc}` : `${context.captureTc}\n`;
+  const text = `${context.text.slice(0, insertAt)}${block}${context.text.slice(insertAt)}`;
+  let caret = insertAt + block.length;
+  if (context.nextTakeHeaderLine !== undefined && lineEnd !== -1) {
+    caret = lineStartAt(context.text, context.nextTakeHeaderLine) + block.length;
+  }
+  return {
+    text,
+    selectionStart: caret,
+    selectionEnd: caret,
+    message: `TC ${context.captureTc} capturado en TAKE #${context.activeTakeKey}${
+      context.nextTakeKey ? ` · siguiente: TAKE #${context.nextTakeKey}` : ""
+    }`,
+    action: context.nextTakeKey
+      ? { type: "select-take", key: context.nextTakeKey }
+      : undefined,
+  };
 }
 
 function insertTakeBlock(context: MacroContext, sequence: boolean): MacroResult {
@@ -242,6 +298,10 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
     }
     case "0":
     case "numpad-0": {
+      // Si el take activo aún no tiene TC, «0» captura el TC actual del vídeo
+      // justo bajo su cabecera y salta al siguiente take.
+      const captured = captureTcInActiveTake(context);
+      if (captured) return captured;
       if (context.mode === "SOLO TC") {
         const result = replaceRange(
           context.text,

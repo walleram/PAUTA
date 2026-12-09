@@ -14,7 +14,7 @@ import { useStudio } from "../../state/StudioContext";
 import { usePlayer } from "../../state/PlayerContext";
 import { clamp, cx, formatNumber } from "../../lib/format";
 import { runMacro, type MacroContext, type TakeMode } from "../../lib/macros";
-import { formatTimecode, fpsValue, parseTimecode, timecodeToFrames } from "../../lib/timecode";
+import { formatTimecode, fpsValue, isValidTimecode, parseTimecode, timecodeToFrames } from "../../lib/timecode";
 import { breakdownPreview, isTauri } from "../../lib/ipc";
 import type { LayoutMode, TakeState, ViewId } from "../../types";
 
@@ -89,7 +89,8 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     createRevision,
     deleteRevision,
   } = useStudio();
-  const { followCursor, autoScroll, setAutoScroll, currentFrame, seekToTc } = usePlayer();
+  const { followCursor, autoScroll, setAutoScroll, currentFrame, currentTimecode, seekToTc } =
+    usePlayer();
   const [mode, setMode] = useState<EditorMode>("pautado");
   const [takeMode, setTakeMode] = useState<TakeMode>("SOLO TC");
   const [shortTcMinutes, setShortTcMinutes] = useState(
@@ -119,6 +120,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   const editTimerRef = useRef<number | undefined>(undefined);
   const lastAutoScrollKeyRef = useRef("");
   const activeTakeKeyRef = useRef(activeTakeKey);
+  const suppressFollowUntilRef = useRef(0);
   const classic = layout === "clasica";
 
   const visibleTakes = useMemo(() => {
@@ -217,9 +219,11 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   );
 
   const handleSelectTake = (key: string) => {
+    suppressFollowUntilRef.current = Date.now() + 1800;
+    activeTakeKeyRef.current = key;
     selectTake(key);
     const take = snapshot.takes.find((item) => item.key === key);
-    if (take?.tc && followCursor) seekToTc(take.tc);
+    if (take && isValidTimecode(take.tc) && followCursor) seekToTc(take.tc);
   };
 
   const markEditing = useCallback(() => {
@@ -244,7 +248,9 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     const line = lineFromCursor(textarea);
     setCursorLine(line);
     const take = snapshot.takes.find((item) => item.lines.some((entry) => entry.index === line));
-    if (take && take.key !== activeTakeKey && mode !== "lectura") {
+    if (take && take.key !== activeTakeKey) {
+      suppressFollowUntilRef.current = Date.now() + 1800;
+      activeTakeKeyRef.current = take.key;
       selectTake(take.key);
     }
   };
@@ -260,8 +266,12 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     if (!textarea) return;
     const line = lineFromCursor(textarea);
     const take = snapshot.takes.find((item) => item.lines.some((entry) => entry.index === line));
-    if (!take?.tc) return;
-    if (take.key !== activeTakeKey) selectTake(take.key);
+    if (!take || !isValidTimecode(take.tc)) return;
+    if (take.key !== activeTakeKey) {
+      suppressFollowUntilRef.current = Date.now() + 1800;
+      activeTakeKeyRef.current = take.key;
+      selectTake(take.key);
+    }
     seekToTc(take.tc);
   };
 
@@ -281,6 +291,11 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
       void navigator.clipboard
         .writeText(result.action.text)
         .catch(() => notify("No se pudo acceder al portapapeles"));
+    }
+    if (result.action?.type === "select-take") {
+      suppressFollowUntilRef.current = Date.now() + 1800;
+      activeTakeKeyRef.current = result.action.key;
+      selectTake(result.action.key);
     }
     notify(result.message);
     window.requestAnimationFrame(() => {
@@ -304,12 +319,13 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   const takeFrames = useMemo(() => {
     const options = { fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame };
     return snapshot.takes
-      .filter((take) => take.tc)
+      .filter((take) => isValidTimecode(take.tc))
       .map((take) => ({ take, startFrame: timecodeToFrames(take.tc, options) }));
   }, [snapshot.takes, snapshot.fps, snapshot.dropFrame]);
 
   useEffect(() => {
     if (!autoScroll || takeFrames.length === 0) return;
+    if (Date.now() < suppressFollowUntilRef.current) return;
     const active = takeFrames.reduce<(typeof takeFrames)[number] | null>((best, item) => {
       if (item.startFrame > currentFrame) return best;
       if (!best || item.startFrame > best.startFrame) return item;
@@ -425,11 +441,14 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     const textarea = textareaRef.current;
     const selectionStart = textarea?.selectionStart ?? scriptText.length;
     const selectionEnd = textarea?.selectionEnd ?? scriptText.length;
+    const activeIndex = snapshot.takes.findIndex((take) => take.key === activeTake?.key);
+    const nextTake = activeIndex >= 0 ? snapshot.takes[activeIndex + 1] : undefined;
     const context: MacroContext = {
       text: scriptText,
       selectionStart,
       selectionEnd,
       currentTc,
+      captureTc: currentTimecode,
       fps: snapshot.fps,
       dropFrame: snapshot.dropFrame,
       nextTake: nextTakeNumber,
@@ -437,6 +456,11 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
       mode: takeMode,
       shortTcMode: shortTcMinutes ? "minutes" : "seconds",
       insertMacros: macros,
+      activeTakeKey: activeTake?.key,
+      activeTakeTc: activeTake?.tc,
+      activeTakeHeaderLine: activeTake?.lines[0]?.index,
+      nextTakeKey: nextTake?.key,
+      nextTakeHeaderLine: nextTake?.lines[0]?.index,
     };
     applyText(runMacro(id, context));
   };
@@ -497,7 +521,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [scriptText, currentTc, nextTakeNumber, lastCharacter, takeMode, macros, notify, createRevision, cursorLine]);
+  }, [scriptText, currentTc, currentTimecode, activeTake, snapshot.takes, nextTakeNumber, lastCharacter, takeMode, macros, notify, createRevision, cursorLine]);
 
   useEffect(() => {
     const onMacro = (event: Event) => {
@@ -506,7 +530,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     };
     window.addEventListener("pauta:macro", onMacro);
     return () => window.removeEventListener("pauta:macro", onMacro);
-  }, [scriptText, currentTc, nextTakeNumber, lastCharacter, takeMode, macros, notify, createRevision, cursorLine]);
+  }, [scriptText, currentTc, currentTimecode, activeTake, snapshot.takes, nextTakeNumber, lastCharacter, takeMode, macros, notify, createRevision, cursorLine]);
 
   useEffect(() => {
     if (lineNumbersRef.current) lineNumbersRef.current.scrollTop = scrollTop;
@@ -682,6 +706,16 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
           >
             Take activo
           </span>
+        ) : null}
+        {activeTake && !activeTake.tc ? (
+          <button
+            type="button"
+            onClick={() => runMacroById("0")}
+            className="ml-1 shrink-0 rounded border border-warning/50 bg-warning/10 px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.1em] text-warning hover:bg-warning/20"
+            title={`Capturar el TC actual del vídeo (${currentTimecode}) en TAKE #${activeTake.key} y pasar al siguiente (0)`}
+          >
+            Capturar TC · {currentTimecode}
+          </button>
         ) : null}
         <button
           type="button"
@@ -914,6 +948,39 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
 
           {!classic ? <MacroBar mode={takeMode} onRun={runMacroById} /> : null}
 
+          {classic ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#c6cbd1] bg-[#eceef0] px-3 py-1 text-[9px] text-[#4a4e53]">
+              <span className="font-mono font-semibold text-[#111]">
+                {activeTake ? `TAKE #${activeTake.key}` : "sin take"}
+              </span>
+              <span className="font-mono">{activeTake?.tc || "sin TC"}</span>
+              {activeTake && !activeTake.tc ? (
+                <button
+                  type="button"
+                  onClick={() => runMacroById("0")}
+                  className="rounded border border-[#b08a2e] bg-[#f5e6b8] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#6b4f00] hover:bg-[#efd999]"
+                  title={`Capturar el TC actual del vídeo (${currentTimecode}) en TAKE #${activeTake.key} y pasar al siguiente (0)`}
+                >
+                  Capturar TC · {currentTimecode}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setAutoScroll(!autoScroll)}
+                aria-pressed={autoScroll}
+                className={[
+                  "ml-auto rounded border px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.08em]",
+                  autoScroll
+                    ? "border-[#3f7d4a] bg-[#dcefdc] text-[#1e5a2a]"
+                    : "border-[#b9bec4] text-[#4a4e53]",
+                ].join(" ")}
+                title="Auto-seguir TC: el guion acompaña al take activo del vídeo"
+              >
+                Auto-seguir TC
+              </button>
+            </div>
+          ) : null}
+
           {findOpen ? (
             <div
               className={cx(
@@ -1040,7 +1107,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                   <div className="w-10 shrink-0 overflow-hidden border-r border-line bg-surface-2">
                     <div
                       ref={lineNumbersRef}
-                      className="overflow-hidden py-2.5 text-right font-mono text-[13px] leading-[1.75] text-ink-3/50"
+                      className="h-full overflow-hidden py-2.5 text-right font-mono text-[13px] leading-[1.75] text-ink-3/50"
                     >
                       {Array.from({ length: Math.max(lineCount, 1) }, (_, index) => (
                         <div key={index} className="px-2">
@@ -1055,10 +1122,14 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                     ref={scriptPreRef}
                     aria-hidden="true"
                     className={cx(
-                      "pt-script pointer-events-none absolute inset-0 z-0 overflow-hidden px-3 py-2.5",
+                      // No usar `inset-0` + `overflow-hidden`: eso recortaría el
+                      // contenido al primer viewport y dejaría el resto en blanco
+                      // al desplazar el textarea. El pre debe medir todo el
+                      // documento; el padre es quien recorta la ventana visible.
+                      "pt-script pointer-events-none absolute left-0 top-0 z-0 px-3 py-2.5",
                       classic
-                        ? "mr2-script-font whitespace-pre-wrap break-words bg-white text-[16px] leading-[1.7] text-[#111]"
-                        : "font-script whitespace-pre text-[13px] leading-[1.75] text-ink",
+                        ? "mr2-script-font w-full whitespace-pre-wrap break-words bg-white text-[16px] leading-[1.7] text-[#111]"
+                        : "w-max min-w-full font-script whitespace-pre text-[13px] leading-[1.75] text-ink",
                     )}
                     style={{ transform: `translate(${-scrollLeft}px, ${-scrollTop}px)` }}
                   >

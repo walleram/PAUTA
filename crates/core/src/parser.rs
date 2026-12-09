@@ -590,7 +590,8 @@ pub enum ScriptError {
 
 /// Parsea un guion de MR2.
 pub fn parse_script(input: &str, options: &ParseOptions) -> Script {
-    let raw_lines = split_lines(input);
+    let cleaned = sanitize_script_text(input);
+    let raw_lines = split_lines(&cleaned);
     let default_newline = raw_lines
         .iter()
         .find_map(|(_, terminator)| {
@@ -1253,6 +1254,51 @@ pub fn parse_subtitle_text(text: &str) -> Option<SubtitleParts> {
 // ---------------------------------------------------------------------------
 // Utilidades internas
 // ---------------------------------------------------------------------------
+// Saneado de texto
+// ---------------------------------------------------------------------------
+
+/// Normaliza el texto de un guion para poder analizarlo y renderizarlo sin
+/// caracteres de control invisibles.
+///
+/// - `CRLF` se conserva para mantener el round-trip; un `CR` solitario se
+///   convierte en `LF`.
+/// - Se eliminan `NUL`, `VT` (0x0B), `FF`/salto de página de Word (0x0C),
+///   controles C0/C1 y el BOM (`U+FEFF`).
+/// - Se conservan `LF` y `TAB`, y por supuesto `<` y `>` (el renderizado React
+///   los escapa como texto, nunca como HTML).
+///
+/// No se aplica a los bytes originales legacy: solo al texto que se analiza o
+/// se muestra, de modo que un archivo se pueda volver a escribir sin perder
+/// información distinta de los controles invisibles.
+pub fn sanitize_script_text(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                // CRLF se conserva para no romper el round-trip legacy; un CR
+                // solitario se normaliza a LF.
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                    output.push('\r');
+                    output.push('\n');
+                } else {
+                    output.push('\n');
+                }
+            }
+            '\n' | '\t' => output.push(ch),
+            '\u{0000}' | '\u{000B}' | '\u{000C}' | '\u{FEFF}' => {}
+            '\u{2028}' | '\u{2029}' => output.push('\n'),
+            ch if ch.is_control() => {}
+            ch => output.push(ch),
+        }
+    }
+    output
+}
+
+// ---------------------------------------------------------------------------
+// Líneas
+// ---------------------------------------------------------------------------
 
 fn split_lines(input: &str) -> Vec<(String, String)> {
     let bytes = input.as_bytes();
@@ -1800,6 +1846,29 @@ mod tests {
             ScriptLineKind::TakeHeader(_)
         ));
         assert_eq!(script.to_text(), text);
+    }
+
+    #[test]
+    fn sanitizes_control_characters_and_keeps_visible_text() {
+        let dirty = "TAKE #1\r\n01:00:00\r\n*A*\tHola\u{0000}\u{000B}\u{000C} mundo\r*B*\t<Hola> & adiós\r\n";
+        let script = parse_script(dirty, &options());
+        let clean = script.to_text();
+        assert_eq!(
+            clean,
+            "TAKE #1\r\n01:00:00\r\n*A*\tHola mundo\n*B*\t<Hola> & adiós\r\n"
+        );
+        assert!(!clean.contains('\u{0000}'));
+        assert!(!clean.contains('\u{000C}'));
+        assert!(clean.contains("<Hola> & adiós"));
+        assert_eq!(script.take_count(), 1);
+        assert_eq!(script.takes[0].characters, vec!["A", "B"]);
+    }
+
+    #[test]
+    fn sanitize_preserves_crlf_and_tabs() {
+        let text = "TAKE #1\r\n01:00:00\r\n*ANA*\tHola\r\n";
+        assert_eq!(sanitize_script_text(text), text);
+        assert_eq!(sanitize_script_text("A\rB\u{feff}C"), "A\nBC");
     }
 
     #[test]
