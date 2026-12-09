@@ -9,6 +9,7 @@ mod commands;
 mod media;
 mod peaks;
 mod state;
+mod timecode_meta;
 mod vlc;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -75,6 +76,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::cnv::cnv_import_dialog,
             media::media_status,
             media::media_pick_file,
+            media::media_probe_timecode,
             media::media_open,
             media::media_close,
             media::media_state,

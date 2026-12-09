@@ -43,6 +43,7 @@ import type {
   ProjectTeam,
   SaveState,
   TakeState,
+  TcOffsetSource,
 } from "../types";
 
 interface StudioContextValue {
@@ -55,6 +56,14 @@ interface StudioContextValue {
   currentTc: string;
   nextTakeNumber: number;
   lastCharacter: string;
+  /** Offset de TC: `displayFrames = frameVídeo + tcOffsetFrames`. */
+  tcOffsetFrames: number;
+  tcOffsetSource: TcOffsetSource;
+  /** Ruta del vídeo al que pertenece el offset calibrado. */
+  videoPath: string;
+  setTimecodeOffset: (frames: number, source: TcOffsetSource, path?: string) => void;
+  /** Aplica el Start TC detectado al abrir un vídeo (o 0 si no hay metadato). */
+  applyDetectedTimecode: (path: string, embeddedFrames: number | null) => void;
   cast: CastMember[];
   setCast: (cast: CastMember[]) => void;
   setCastMember: (character: string, actor: string) => void;
@@ -139,6 +148,9 @@ export interface BackupEntry {
   fps: string;
   dropFrame: boolean;
   settingsContent: string;
+  tcOffsetFrames: number;
+  tcOffsetSource: TcOffsetSource;
+  videoPath: string;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -165,6 +177,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [fps, setFps] = useState("25");
   const [dropFrame, setDropFrame] = useState(false);
   const [settingsContent, setSettingsContent] = useState("");
+  const [tcOffsetFrames, setTcOffsetFramesState] = useState(0);
+  const [tcOffsetSource, setTcOffsetSource] = useState<TcOffsetSource>("none");
+  const [videoPath, setVideoPath] = useState("");
   const [cast, setCast] = useState<CastMember[]>([]);
   const [takeStates, setTakeStates] = useState<Record<string, TakeState>>({});
   const [marks, setMarks] = useState<Record<string, GraphMark | "NONE">>({});
@@ -315,6 +330,48 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const setScriptText = useCallback(
     (value: string) => pushHistory(value, true),
     [pushHistory],
+  );
+
+  /**
+   * Fija el offset de TC del vídeo. El offset pertenece al proyecto (se guarda
+   * en `.mr2x`/`.PTA`) y lo consume el reproductor para calcular el TC visible.
+   */
+  const setTimecodeOffset = useCallback(
+    (frames: number, source: TcOffsetSource, path?: string) => {
+      setTcOffsetFramesState(Math.round(frames));
+      setTcOffsetSource(source);
+      if (path !== undefined) setVideoPath(path);
+      setSaveState("dirty");
+    },
+    [],
+  );
+
+  /**
+   * Aplica el Start TC embebido al abrir un vídeo. Si no hay metadato se
+   * inicializa a 0 (`SIN TC EMBEBIDO · CALIBRAR`), salvo que el proyecto ya
+   * tuviera una calibración manual para ese mismo archivo.
+   */
+  const applyDetectedTimecode = useCallback(
+    (path: string, embeddedFrames: number | null) => {
+      const keepManual =
+        tcOffsetSource === "manual" && Boolean(path) && videoPath === path;
+      if (keepManual) {
+        setVideoPath(path);
+        return;
+      }
+      if (embeddedFrames !== null) {
+        setVideoPath(path);
+        setTcOffsetFramesState(Math.round(embeddedFrames));
+        setTcOffsetSource("embedded");
+        setSaveState("dirty");
+        return;
+      }
+      setVideoPath(path);
+      setTcOffsetFramesState(0);
+      setTcOffsetSource("none");
+      setSaveState("dirty");
+    },
+    [tcOffsetSource, videoPath],
   );
 
   const resetHistory = useCallback((value: string) => {
@@ -569,6 +626,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setMarks({});
     setAgenda([]);
     setActiveTakeKey("1");
+    setTcOffsetFramesState(0);
+    setTcOffsetSource("none");
+    setVideoPath("");
     setProjectPath(null);
     setSaveState("saved");
     setHasProject(true);
@@ -594,6 +654,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRevisionPolicy("latest");
     setAgenda(demoAgenda);
     setActiveTakeKey("1");
+    setTcOffsetFramesState(0);
+    setTcOffsetSource("none");
+    setVideoPath("");
     setProjectPath(null);
     setSaveState("saved");
     setHasProject(true);
@@ -637,11 +700,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           marks,
           agenda,
           revisionPolicy,
+          tcOffsetFrames,
+          tcOffsetSource,
+          videoPath,
         },
         null,
         2,
       ),
-    [agenda, cast, fps, dropFrame, marks, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team],
+    [agenda, cast, fps, dropFrame, marks, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath],
   );
 
   const importProject = useCallback(
@@ -676,6 +742,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setRevisionPolicy(
           data.revisionPolicy === "all" || data.revisionPolicy === "base" ? data.revisionPolicy : "latest",
         );
+        setTcOffsetFramesState(
+          typeof data.tcOffsetFrames === "number" && Number.isFinite(data.tcOffsetFrames)
+            ? Math.round(data.tcOffsetFrames)
+            : 0,
+        );
+        setTcOffsetSource(
+          data.tcOffsetSource === "embedded" || data.tcOffsetSource === "manual"
+            ? data.tcOffsetSource
+            : data.tcOffsetFrames
+              ? "manual"
+              : "none",
+        );
+        setVideoPath(typeof data.videoPath === "string" ? data.videoPath : "");
         setProjectPath(path);
         setSaveState("saved");
         setHasProject(true);
@@ -707,6 +786,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       fps,
       dropFrame,
       settingsContent,
+      tcOffsetFrames,
+      tcOffsetSource,
+      videoPath,
     };
     setBackups((current) => {
       const next = [entry, ...current].slice(0, 12);
@@ -730,6 +812,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     settingsContent,
     takeStates,
     team,
+    tcOffsetFrames,
+    tcOffsetSource,
+    videoPath,
   ]);
 
   useEffect(() => {
@@ -763,6 +848,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setFps(entry.fps);
       setDropFrame(entry.dropFrame);
       setSettingsContent(entry.settingsContent || "");
+      setTcOffsetFramesState(entry.tcOffsetFrames ?? 0);
+      setTcOffsetSource(entry.tcOffsetSource ?? "none");
+      setVideoPath(entry.videoPath ?? "");
       setHasProject(true);
       setSaveState("dirty");
       resetHistory(sanitizeScriptText(entry.script));
@@ -787,6 +875,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           marks,
           agenda,
           revisionPolicy,
+          tcOffsetFrames,
+          tcOffsetSource,
+          videoPath,
         }),
       );
     } catch (error) {
@@ -797,7 +888,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setSaveState("saved");
       notify("Proyecto guardado · snapshot local creado");
     }, 420);
-  }, [agenda, cast, createBackup, fps, dropFrame, marks, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team]);
+  }, [agenda, cast, createBackup, fps, dropFrame, marks, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath]);
 
   const buildStoredProject = useCallback((): StoredProject => {
     const now = new Date().toISOString();
@@ -832,6 +923,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       marks: storedMarks,
       agendaJson: JSON.stringify(agenda),
       dubcardJson: dubCard ? JSON.stringify(dubCard) : "",
+      tcOffsetFrames,
+      tcOffsetSource,
+      videoPath,
       createdAt: now,
       updatedAt: now,
     };
@@ -850,6 +944,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     snapshot.characters,
     takeStates,
     team,
+    tcOffsetFrames,
+    tcOffsetSource,
+    videoPath,
   ]);
 
   const loadStoredProject = useCallback((project: StoredProject) => {
@@ -899,6 +996,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         ? project.revisionPolicy
         : "latest",
     );
+    setTcOffsetFramesState(
+      typeof project.tcOffsetFrames === "number" && Number.isFinite(project.tcOffsetFrames)
+        ? Math.round(project.tcOffsetFrames)
+        : 0,
+    );
+    setTcOffsetSource(project.tcOffsetSource ?? (project.tcOffsetFrames ? "manual" : "none"));
+    setVideoPath(project.videoPath ?? "");
     setActiveTakeKey("1");
     setSaveState("saved");
     setHasProject(true);
@@ -1005,6 +1109,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     currentTc,
     nextTakeNumber,
     lastCharacter,
+    tcOffsetFrames,
+    tcOffsetSource,
+    videoPath,
+    setTimecodeOffset,
+    applyDetectedTimecode,
     cast,
     setCast: (value: CastMember[]) => {
       setCast(value);

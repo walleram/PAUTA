@@ -293,6 +293,9 @@ export interface StoredProject {
   marks: Record<string, string>;
   agendaJson: string;
   dubcardJson: string;
+  tcOffsetFrames?: number;
+  tcOffsetSource?: "none" | "embedded" | "manual";
+  videoPath?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -388,6 +391,19 @@ export interface MediaStateDto {
 
 export async function mediaPickFile(): Promise<string | null> {
   return call<string>("media_pick_file");
+}
+
+export interface StartTimecodeDto {
+  timecode: string | null;
+  frames: number | null;
+  dropFrame: boolean;
+  frameRate: number | null;
+  source: "ffprobe" | "mp4-tmcd" | "none";
+}
+
+/** Lee el Start TC embebido en el contenedor (ffprobe / pista tmcd MP4). */
+export async function mediaProbeTimecode(path: string): Promise<StartTimecodeDto | null> {
+  return call<StartTimecodeDto>("media_probe_timecode", { path });
 }
 
 export async function mediaOpen(path: string): Promise<MediaStateDto | null> {

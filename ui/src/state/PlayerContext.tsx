@@ -18,6 +18,7 @@ import {
   mediaPeaks,
   mediaPickFile,
   mediaPlayPause,
+  mediaProbeTimecode,
   mediaSeekTime,
   mediaState,
   type AudioTrackDto,
@@ -31,6 +32,16 @@ import {
   timecodeToFrames,
 } from "../lib/timecode";
 import { useStudio } from "./StudioContext";
+
+/**
+ * Tauri expone la ruta del archivo en algunas versiones/plataformas a través
+ * de `File.path`. Si no está disponible (navegador o webview estándar), la
+ * detección de Start TC se resuelve con la calibración manual.
+ */
+function resolveFilePath(file: File): string {
+  const legacy = (file as File & { path?: string }).path;
+  return typeof legacy === "string" ? legacy : "";
+}
 
 async function computePeaks(file: File, bars = 220): Promise<number[] | null> {
   try {
@@ -72,10 +83,14 @@ export interface PlayerContextValue {
   duration: number;
   currentTime: number;
   currentTimecode: string;
-  /** Frame absoluto de película: offset de inicio + posición actual. */
+  /** Frame absoluto de película: `tcOffsetFrames + frame del archivo`. */
   currentFrame: number;
-  /** Frame del TC del primer take (offset de inicio de película). */
-  startFrame: number;
+  /** Frame relativo al inicio del archivo (MediaTime), sin offset. */
+  videoFrame: number;
+  /** Offset de TC aplicado (Start TC embebido o calibración manual). */
+  tcOffsetFrames: number;
+  tcOffsetSource: "none" | "embedded" | "manual";
+  /** Offset de TC expresado en segundos reales (base de la waveform). */
   firstSeconds: number;
   playing: boolean;
   muted: boolean;
@@ -96,6 +111,8 @@ export interface PlayerContextValue {
   close: () => Promise<void>;
   seekSeconds: (seconds: number) => boolean;
   seekToTc: (tc: string) => boolean;
+  /** Calibra el TC mostrado al `targetTc` sin mover el fotograma del vídeo. */
+  calibrateToTimecode: (targetTc: string) => boolean;
   togglePlay: () => void;
   setCurrentTime: (seconds: number) => void;
   setDuration: (seconds: number) => void;
@@ -126,7 +143,14 @@ function initialAutoScroll(): boolean {
 }
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const { snapshot, notify } = useStudio();
+  const {
+    snapshot,
+    notify,
+    tcOffsetFrames,
+    tcOffsetSource,
+    applyDetectedTimecode,
+    setTimecodeOffset,
+  } = useStudio();
   const [fileName, setFileName] = useState("");
   const [url, setUrlState] = useState<string | null>(null);
   const [nativeMode, setNativeModeState] = useState(false);
@@ -146,6 +170,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [followCursor, setFollowCursorState] = useState(initialFollowCursor);
   const [autoScroll, setAutoScrollState] = useState(initialAutoScroll);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const tcOptions = useMemo(
+    () => ({ fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame }),
+    [snapshot.fps, snapshot.dropFrame],
+  );
 
   // Refs sincronizadas: las acciones del reproductor sobreviven al cambio de
   // vista/layout sin depender del render actual.
@@ -195,6 +224,49 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  /**
+   * Pregunta a Rust por el Start TC del contenedor y lo aplica al proyecto.
+   * `ffprobe` cubre MOV/MP4/MXF; la pista `tmcd` se lee nativamente como
+   * respaldo. Sin metadato se deja el offset a 0 y la UI muestra «CALIBRAR».
+   */
+  const detectStartTc = useCallback(
+    async (path: string) => {
+      if (!path) {
+        applyDetectedTimecode("", null);
+        return;
+      }
+      const probe = await mediaProbeTimecode(path);
+      if (!probe || (probe.timecode === null && probe.frames === null)) {
+        applyDetectedTimecode(path, null);
+        notify("SIN TC EMBEBIDO · CALIBRAR con Syncro / TC");
+        return;
+      }
+      const options = {
+        fps: fpsValue(snapshotRef.current.fps),
+        dropFrame: probe.dropFrame || snapshotRef.current.dropFrame,
+      };
+      let frames =
+        probe.frames !== null
+          ? probe.frames
+          : timecodeToFrames(probe.timecode ?? undefined, options);
+      // La pista `tmcd` guarda frames en su propio framerate. Si el proyecto
+      // trabaja a otro nominal, se conserva el tiempo real del Start TC.
+      const sourceFps = probe.frameRate ?? options.fps;
+      if (
+        probe.frames !== null &&
+        sourceFps > 0 &&
+        Math.abs(sourceFps - options.fps) > 0.01
+      ) {
+        frames = Math.round((frames / sourceFps) * options.fps);
+      }
+      applyDetectedTimecode(path, frames);
+      notify(
+        `Start TC detectado: ${probe.timecode ?? framesToTimecode(frames, options)} · offset aplicado`,
+      );
+    },
+    [applyDetectedTimecode, notify],
+  );
+
   const openFile = useCallback(
     async (file: File) => {
       if (nativeRef.current) {
@@ -214,6 +286,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setLoopOut(undefined);
       setPeaks([]);
       setDecoding(true);
+      const path = resolveFilePath(file);
+      if (path) {
+        void detectStartTc(path);
+      } else {
+        applyDetectedTimecode("", null);
+      }
       const nextPeaks = await computePeaks(file);
       setPeaks(nextPeaks ?? []);
       setDecoding(false);
@@ -223,7 +301,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           : `Vídeo cargado: ${file.name} · peaks no disponibles`,
       );
     },
-    [installUrl, notify, setNativeMode],
+    [applyDetectedTimecode, detectStartTc, installUrl, notify, setNativeMode],
   );
 
   const applyNativeState = useCallback((state: MediaStateDto) => {
@@ -267,10 +345,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
       });
       void mediaAudioTracks().then((tracks) => setAudioTracks(tracks ?? []));
+      void detectStartTc(path);
       notify(`Vídeo abierto con VLC: ${path.split(/[\\/]/).pop() || path}`);
       return true;
     },
-    [applyNativeState, installUrl, notify, setNativeMode],
+    [applyNativeState, detectStartTc, installUrl, notify, setNativeMode],
   );
 
   const close = useCallback(async () => {
@@ -361,11 +440,44 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     (tc: string) => {
       const current = snapshotRef.current;
       const options = { fps: fpsValue(current.fps), dropFrame: current.dropFrame };
-      const startFrame = timecodeToFrames(current.takes[0]?.tc, options);
       const targetFrame = timecodeToFrames(tc, options);
-      return seekSeconds(framesToSeconds(targetFrame - startFrame, options));
+      const targetVideoFrame = targetFrame - tcOffsetFrames;
+      return seekSeconds(framesToSeconds(Math.max(0, targetVideoFrame), options));
     },
-    [seekSeconds],
+    [seekSeconds, tcOffsetFrames],
+  );
+
+  /**
+   * Calibración MR2: el TC objetivo se asigna al fotograma actual sin mover el
+   * vídeo. `tcOffsetFrames = targetFrames - currentVideoFrame`.
+   */
+  const calibrateToTimecode = useCallback(
+    (targetTc: string) => {
+      const options = { fps: fpsValue(snapshotRef.current.fps), dropFrame: snapshotRef.current.dropFrame };
+      const targetFrame = timecodeToFrames(targetTc, options);
+      if (!Number.isFinite(targetFrame) || targetFrame < 0) return false;
+      if (!nativeRef.current && !urlRef.current) return false;
+      // En HTML5 se lee el tiempo real del elemento; en nativo el estado del
+      // último sondeo de libVLC ya está en `currentTime`.
+      const exactTime = nativeRef.current
+        ? currentTime
+        : videoRef.current?.currentTime ?? currentTime;
+      const frame = secondsToFrames(exactTime, options);
+      const offset = targetFrame - frame;
+      // Mantener el vídeo pausado en el mismo fotograma.
+      if (nativeRef.current) {
+        if (playing) void mediaPlayPause();
+        void mediaSeekTime(Math.round(exactTime * 1000));
+      } else if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.currentTime = exactTime;
+      }
+      setPlaying(false);
+      setCurrentTime(exactTime);
+      setTimecodeOffset(offset, "manual", nativeRef.current ? nativePath : "");
+      return true;
+    },
+    [currentTime, nativePath, playing, setCurrentTime, setPlaying, setTimecodeOffset],
   );
 
   const togglePlay = useCallback(() => {
@@ -397,25 +509,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("pauta.autoScroll", String(value));
   }, []);
 
-  const tcOptions = useMemo(
-    () => ({ fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame }),
-    [snapshot.fps, snapshot.dropFrame],
-  );
-  const startFrame = useMemo(
-    () => timecodeToFrames(snapshot.takes[0]?.tc, tcOptions),
-    [snapshot.takes, tcOptions],
-  );
-  const firstSeconds = useMemo(
-    () => framesToSeconds(startFrame, tcOptions),
-    [startFrame, tcOptions],
+  const videoFrame = useMemo(
+    () => secondsToFrames(currentTime, tcOptions),
+    [currentTime, tcOptions],
   );
   const currentFrame = useMemo(
-    () => startFrame + secondsToFrames(currentTime, tcOptions),
-    [currentTime, startFrame, tcOptions],
+    () => videoFrame + tcOffsetFrames,
+    [videoFrame, tcOffsetFrames],
   );
   const currentTimecode = useMemo(
     () => framesToTimecode(currentFrame, tcOptions),
     [currentFrame, tcOptions],
+  );
+  const firstSeconds = useMemo(
+    () => framesToSeconds(tcOffsetFrames, tcOptions),
+    [tcOffsetFrames, tcOptions],
   );
 
   const value: PlayerContextValue = {
@@ -428,7 +536,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     currentTime,
     currentTimecode,
     currentFrame,
-    startFrame,
+    videoFrame,
+    tcOffsetFrames,
+    tcOffsetSource,
     firstSeconds,
     playing,
     muted,
@@ -449,6 +559,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     close,
     seekSeconds,
     seekToTc,
+    calibrateToTimecode,
     togglePlay,
     setCurrentTime,
     setDuration,

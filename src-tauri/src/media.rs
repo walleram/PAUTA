@@ -92,6 +92,15 @@ pub fn media_status() -> MediaStatusDto {
     }
 }
 
+/// Lee el `Start TC` embebido en el contenedor (ffprobe o pista MP4 `tmcd`).
+///
+/// La UI lo llama al abrir un vídeo para inicializar `tcOffsetFrames` sin
+/// bloquear el arranque de libVLC.
+#[tauri::command]
+pub fn media_probe_timecode(path: String) -> crate::timecode_meta::StartTimecodeDto {
+    crate::timecode_meta::detect(Path::new(&path))
+}
+
 #[tauri::command]
 pub fn media_pick_file() -> Result<Option<String>, String> {
     let selected = rfd::FileDialog::new()

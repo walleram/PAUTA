@@ -4,7 +4,7 @@ import { Icon } from "./Icons";
 import { macroBank } from "../data/demo";
 import { cx } from "../lib/format";
 import type { TakeMode } from "../lib/macros";
-import type { ProjectCounters, ViewId } from "../types";
+import type { ProjectCounters, TcOffsetSource, ViewId } from "../types";
 
 /**
  * Consola física de la Vista Clásica MR2.
@@ -23,6 +23,10 @@ interface ClassicConsoleProps {
   onToggleShortTc?: () => void;
   secondsStep: number;
   slots: number;
+  tcOffsetFrames: number;
+  tcOffsetSource: TcOffsetSource;
+  hasMedia: boolean;
+  onCalibrate: () => void;
   onMacro: (id: string) => void;
   onNotify: (message: string) => void;
   onRefresh: () => void;
@@ -68,6 +72,10 @@ export function ClassicConsole({
   onToggleShortTc,
   secondsStep,
   slots,
+  tcOffsetFrames,
+  tcOffsetSource,
+  hasMedia,
+  onCalibrate,
   onMacro,
   onNotify,
   onRefresh,
@@ -366,14 +374,16 @@ export function ClassicConsole({
               <span className="mr2-key-body font-semibold">+{secondsStep}"</span>
             </button>
 
-            <div className="relative" style={{ gridColumn: 4, gridRow: 3 }}>
+            <div className="relative flex flex-col gap-0.5" style={{ gridColumn: 4, gridRow: 3 }}>
               <button
                 type="button"
-                className="mr2-key mr2-cmd h-full w-full"
-                aria-haspopup="menu"
-                aria-expanded={menu === "sync"}
-                title="Sincronizar TC / offset y re-pautar"
-                onClick={() => setMenu(menu === "sync" ? null : "sync")}
+                className="mr2-key mr2-cmd min-h-0 w-full flex-1"
+                title={
+                  tcOffsetSource === "none"
+                    ? "Calibrar TC: no hay Start TC embebido · pulsa para escribir el TC quemado"
+                    : `Calibrar TC · offset ${tcOffsetFrames} f (${tcOffsetSource})`
+                }
+                onClick={onCalibrate}
               >
                 <span className="mr2-cmd-bar" style={{ background: "linear-gradient(180deg,#2a3f8f,#0c1a52)" }} />
                 <span className="mr2-cmd-label">
@@ -383,56 +393,21 @@ export function ClassicConsole({
                   </span>
                 </span>
               </button>
-              {menu === "sync" ? (
-                <div className="absolute bottom-full left-0 z-50 mb-2 w-[280px] max-w-[70vw] border border-[#6f6c68] bg-[#dedcd8] p-2 shadow-[0_10px_30px_rgba(0,0,0,0.55)]">
-                  <div className="mr2-font mb-1.5 flex items-center justify-between text-[9px] uppercase tracking-[0.12em] text-[#3d3a37]">
-                    <span>Sincro / TC · Offset</span>
-                    <span className="rounded border border-[#8c8985] bg-[#f1efeb] px-1 py-0.5 font-mono">
-                      {fps} fps
-                    </span>
-                  </div>
-                  <div className="grid gap-1">
-                    {[
-                      {
-                        label: "Re-sincronizar guion desde el cursor",
-                        run: () => {
-                          setMenu(null);
-                          onSync();
-                        },
-                      },
-                      {
-                        label: "Marcar TC IN del loop",
-                        run: () => {
-                          setMenu(null);
-                          transport("tc-in");
-                        },
-                      },
-                      {
-                        label: "Marcar TC OUT del loop",
-                        run: () => {
-                          setMenu(null);
-                          transport("tc-out");
-                        },
-                      },
-                      {
-                        label: "Limpiar TC IN / TC OUT",
-                        run: () => {
-                          setMenu(null);
-                          transport("tc-clear");
-                        },
-                      },
-                    ].map((item) => (
-                      <button
-                        key={item.label}
-                        type="button"
-                        className="border border-[#8c8985] bg-gradient-to-b from-[#fbfaf7] to-[#d6d4cf] px-2 py-1 text-left text-[10px] text-[#1d1b19] shadow-[inset_0_1px_0_#fff] hover:brightness-105"
-                        onClick={item.run}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {tcOffsetSource === "none" && hasMedia ? (
+                <span
+                  className="mr2-font truncate rounded-[1px] bg-[#3a1f12] px-1 py-[1px] text-center text-[6px] font-bold uppercase leading-none tracking-[0.04em] text-[#ffb26b]"
+                  title="Calibra con Syncro / TC"
+                >
+                  SIN TC EMBEBIDO · CALIBRAR
+                </span>
+              ) : tcOffsetSource !== "none" ? (
+                <span
+                  className="mr2-font truncate rounded-[1px] bg-black/35 px-1 py-[1px] text-center font-mono text-[6px] leading-none text-[#9fd0ff]"
+                  title={`Offset ${tcOffsetFrames} frames`}
+                >
+                  TC {tcOffsetSource === "embedded" ? "EMB" : "MAN"} {tcOffsetFrames >= 0 ? "+" : ""}
+                  {tcOffsetFrames} f
+                </span>
               ) : null}
             </div>
             <div className="mr2-readout" style={{ gridColumn: 5, gridRow: 3 }} title="Fotogramas por segundo">

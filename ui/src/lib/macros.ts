@@ -42,6 +42,10 @@ export interface MacroResult {
   mode?: TakeMode;
 }
 
+function videoTimecode(context: MacroContext): string {
+  return context.captureTc || videoTimecode(context);
+}
+
 function replaceRange(text: string, start: number, end: number, value: string): {
   text: string;
   caret: number;
@@ -98,7 +102,7 @@ function captureTcInActiveTake(context: MacroContext): MacroResult | null {
 
 function insertTakeBlock(context: MacroContext, sequence: boolean): MacroResult {
   const { text, selectionStart, selectionEnd } = context;
-  const block = `\nTAKE #${context.nextTake}\n${context.currentTc}\n${
+  const block = `\nTAKE #${context.nextTake}\n${videoTimecode(context)}\n${
     context.lastCharacter ? `*${context.lastCharacter}*\t` : ""
   }${sequence ? "--[CA-SE]--\n" : ""}`;
   const result = replaceRange(text, selectionStart, selectionEnd, block);
@@ -189,7 +193,7 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
     case "F1": {
       const start = context.selectionStart;
       const end = nextCharacterOffset(context.text, Math.max(context.selectionEnd, start));
-      const value = `/(${context.currentTc})`;
+      const value = `/(${videoTimecode(context)})`;
       const result = replaceRange(context.text, start, end, value);
       return {
         text: result.text,
@@ -211,14 +215,14 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
       };
     }
     case "F3": {
-      const out = addSecondsToTimecode(context.currentTc, 2, options);
-      const value = `\t${context.currentTc} / ${out} / `;
+      const out = addSecondsToTimecode(videoTimecode(context), 2, options);
+      const value = `\t${videoTimecode(context)} / ${out} / `;
       const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
       return {
         text: result.text,
         selectionStart: result.caret,
         selectionEnd: result.caret,
-        message: `Subtítulo: ${context.currentTc} / ${out}`,
+        message: `Subtítulo: ${videoTimecode(context)} / ${out}`,
       };
     }
     case "F4":
@@ -272,8 +276,8 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
         text: context.text,
         selectionStart: context.selectionStart,
         selectionEnd: context.selectionEnd,
-        message: tc ? `Vídeo al TC ${tc}` : `Vídeo al TC ${context.currentTc}`,
-        action: { type: "seek", tc: tc ?? context.currentTc },
+        message: tc ? `Vídeo al TC ${tc}` : `Vídeo al TC ${videoTimecode(context)}`,
+        action: { type: "seek", tc: tc ?? videoTimecode(context) },
       };
     }
     case "F12": {
@@ -287,7 +291,7 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
       };
     }
     case "insert-take": {
-      const block = `\nTAKE #${context.nextTake}\n${context.currentTc}\n`;
+      const block = `\nTAKE #${context.nextTake}\n${videoTimecode(context)}\n`;
       const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, block);
       return {
         text: result.text,
@@ -307,13 +311,13 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
           context.text,
           context.selectionStart,
           context.selectionEnd,
-          context.currentTc,
+          videoTimecode(context),
         );
         return {
           text: result.text,
           selectionStart: result.caret,
           selectionEnd: result.caret,
-          message: `TC insertado sin cortar take · ${context.currentTc}`,
+          message: `TC insertado sin cortar take · ${videoTimecode(context)}`,
         };
       }
       if (context.mode === "REPLACE TC") {
@@ -321,18 +325,18 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
           context.text,
           context.selectionStart,
           context.selectionEnd,
-          context.currentTc,
+          videoTimecode(context),
         );
         if (replaced) {
           return {
             text: replaced.text,
             selectionStart: replaced.caret,
             selectionEnd: replaced.caret,
-            message: `TC reemplazado por ${context.currentTc}`,
+            message: `TC reemplazado por ${videoTimecode(context)}`,
           };
         }
       }
-      const block = `\nTAKE #${context.nextTake}\n${context.currentTc}\n`;
+      const block = `\nTAKE #${context.nextTake}\n${videoTimecode(context)}\n`;
       const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, block);
       return {
         text: result.text,
@@ -348,7 +352,7 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
       const rolls = context.text
         .split("\n")
         .filter((line) => /^\s*ROLLO\s*#?\s*\d+/i.test(line)).length;
-      const block = `\nROLLO #${rolls + 1}\nTAKE #${context.nextTake}\n${context.currentTc}\n${
+      const block = `\nROLLO #${rolls + 1}\nTAKE #${context.nextTake}\n${videoTimecode(context)}\n${
         context.lastCharacter ? `*${context.lastCharacter}*\t` : ""
       }`;
       const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, block);
@@ -360,7 +364,7 @@ export function runMacro(id: string, context: MacroContext): MacroResult {
       };
     }
     case "numpad-decimal": {
-      const value = shortAdjustTimecode(context.currentTc, context.shortTcMode, options);
+      const value = shortAdjustTimecode(videoTimecode(context), context.shortTcMode, options);
       const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
       return {
         text: result.text,

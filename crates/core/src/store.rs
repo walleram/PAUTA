@@ -108,12 +108,35 @@ pub struct StoredProject {
     /// DubCard serializada.
     #[serde(default)]
     pub dubcard_json: String,
+    /// Offset de TC del vídeo: `displayFrames = frameVídeo + tc_offset_frames`.
+    #[serde(default)]
+    pub tc_offset_frames: i64,
+    /// Origen del offset: `embedded`, `manual` o `none`.
+    #[serde(default)]
+    pub tc_offset_source: String,
+    /// Ruta del vídeo al que se aplicó el offset (para conservar la
+    /// calibración manual al reabrir el proyecto).
+    #[serde(default)]
+    pub video_path: String,
     /// Fecha de creación (ISO).
     #[serde(default)]
     pub created_at: String,
     /// Fecha de actualización (ISO).
     #[serde(default)]
     pub updated_at: String,
+}
+
+/// Datos auxiliares guardados en `proyecto.extra_json` para no romper los
+/// archivos `.mr2x` creados por versiones anteriores.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectExtra {
+    #[serde(default)]
+    tc_offset_frames: i64,
+    #[serde(default)]
+    tc_offset_source: String,
+    #[serde(default)]
+    video_path: String,
 }
 
 fn default_id() -> String {
@@ -140,12 +163,18 @@ pub fn save_project(path: &Path, project: &StoredProject) -> Result<(), StoreErr
     initialize_schema(&connection)?;
     let transaction = connection.transaction()?;
     transaction.execute("DELETE FROM proyecto", [])?;
+    let extra = ProjectExtra {
+        tc_offset_frames: project.tc_offset_frames,
+        tc_offset_source: project.tc_offset_source.clone(),
+        video_path: project.video_path.clone(),
+    };
+    let extra_json = serde_json::to_string(&extra)?;
     transaction.execute(
         "INSERT INTO proyecto (
             id, nombre, titulo, subtitulo, director, ayudante, traductor, mezclador,
             fps, drop_frame, revision_policy, settings, script, take_states_json,
-            agenda_json, dubcard_json, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            agenda_json, dubcard_json, created_at, updated_at, extra_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
             project.id,
             project.title,
@@ -165,6 +194,7 @@ pub fn save_project(path: &Path, project: &StoredProject) -> Result<(), StoreErr
             project.dubcard_json,
             project.created_at,
             project.updated_at,
+            extra_json,
         ],
     )?;
 
@@ -248,7 +278,7 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
     let mut statement = connection.prepare(
         "SELECT id, titulo, subtitulo, director, ayudante, traductor, mezclador,
                 fps, drop_frame, revision_policy, settings, script, take_states_json,
-                agenda_json, dubcard_json, created_at, updated_at
+                agenda_json, dubcard_json, created_at, updated_at, extra_json
          FROM proyecto ORDER BY updated_at DESC LIMIT 1",
     )?;
     let mut rows = statement.query([])?;
@@ -257,6 +287,10 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
     let take_states_json: String = row.get(12)?;
     let take_states: BTreeMap<String, String> =
         serde_json::from_str(&take_states_json).unwrap_or_default();
+    let extra: ProjectExtra = row
+        .get::<_, Option<String>>(17)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
     let mut project = StoredProject {
         id: id.clone(),
         title: row.get(1)?,
@@ -273,6 +307,9 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
         take_states,
         agenda_json: row.get(13)?,
         dubcard_json: row.get(14)?,
+        tc_offset_frames: extra.tc_offset_frames,
+        tc_offset_source: extra.tc_offset_source,
+        video_path: extra.video_path,
         created_at: row.get(15)?,
         updated_at: row.get(16)?,
         cast: Vec::new(),
@@ -412,7 +449,22 @@ fn initialize_schema(connection: &Connection) -> Result<(), StoreError> {
             WHERE NOT EXISTS (SELECT 1 FROM schema_version);
         ",
     )?;
+    if !column_exists(connection, "proyecto", "extra_json")? {
+        connection.execute("ALTER TABLE proyecto ADD COLUMN extra_json TEXT", [])?;
+    }
     Ok(())
+}
+
+fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -444,6 +496,9 @@ mod tests {
             marks: BTreeMap::from([("MARTA\u{0}1".to_owned(), "X".to_owned())]),
             agenda_json: "[{\"id\":\"conv-1\"}]".into(),
             dubcard_json: "{\"title\":\"DEMO\"}".into(),
+            tc_offset_frames: 82650,
+            tc_offset_source: "manual".into(),
+            video_path: "/videos/demo.mov".into(),
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-02T00:00:00Z".into(),
         }
@@ -467,6 +522,9 @@ mod tests {
         assert_eq!(loaded.take_states.get("1"), Some(&"recorded".to_owned()));
         assert_eq!(loaded.marks.get("MARTA\u{0}1"), Some(&"X".to_owned()));
         assert_eq!(loaded.agenda_json, original.agenda_json);
+        assert_eq!(loaded.tc_offset_frames, 82650);
+        assert_eq!(loaded.tc_offset_source, "manual");
+        assert_eq!(loaded.video_path, "/videos/demo.mov");
         assert!(is_mr2x(&path));
         let _ = std::fs::remove_file(&path);
     }

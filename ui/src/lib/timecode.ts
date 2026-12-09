@@ -25,6 +25,50 @@ export function isValidTimecode(value: string | undefined): boolean {
 }
 
 /**
+ * Normaliza la entrada rápida de calibración de TC.
+ *
+ * Acepta `01043715`, `01:04:37:15`, `01:04:37;15`, `01:04:37.15` y `010437`
+ * (HH:MM:SS sin frames). Devuelve el TC canónico o `null` si no es válido.
+ */
+export function normalizeTimecodeInput(
+  value: string,
+  options: TimecodeOptions,
+): string | null {
+  const raw = value.trim();
+  if (!raw) return null;
+  const dropFrame = raw.includes(";");
+  const hasSeparator = /[:;.]/.test(raw);
+  let parts: string[];
+  if (hasSeparator) {
+    parts = raw.split(/[:;.]/).filter(Boolean);
+  } else {
+    const digits = raw.replace(/\D/g, "");
+    if (digits.length === 8) parts = digits.match(/.{2}/g) ?? [];
+    else if (digits.length === 6) parts = [...(digits.match(/.{2}/g) ?? []), "00"];
+    else if (digits.length === 4) parts = ["00", "00", ...(digits.match(/.{2}/g) ?? [])];
+    else return null;
+  }
+  if (parts.length === 3) parts = [...parts, "00"];
+  if (parts.length !== 4) return null;
+  const [hours, minutes, seconds, frames] = parts.map((part) => Number(part));
+  if (
+    ![hours, minutes, seconds, frames].every(Number.isFinite) ||
+    (minutes ?? 0) > 59 ||
+    (seconds ?? 0) > 59 ||
+    (frames ?? 0) >= Math.max(1, Math.round(options.fps)) ||
+    (hours ?? 0) > 99
+  ) {
+    return null;
+  }
+  const separator = dropFrame ? ";" : ":";
+  return [hours, minutes, seconds]
+    .map((part) => String(part ?? 0).padStart(2, "0"))
+    .concat(String(frames ?? 0).padStart(2, "0"))
+    .join(":")
+    .replace(/:(\d{2})$/, `${separator}$1`);
+}
+
+/**
  * Conversión única TC → frames. La usan el editor y el reproductor VLC.
  * El TC se interpreta con el framerate nominal (24/25/30) y, si procede, se
  * descuentan los frames de drop-frame.

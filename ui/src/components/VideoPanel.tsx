@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Icon } from "./Icons";
 import { ClassicConsole } from "./ClassicConsole";
+import { TimecodeCalibrationDialog } from "./TimecodeCalibrationDialog";
 import { Waveform, type WaveformMarker } from "./Waveform";
 import { useStudio } from "../state/StudioContext";
 import { usePlayer } from "../state/PlayerContext";
@@ -77,6 +78,9 @@ export function VideoPanel({
     currentTime,
     currentTimecode: currentTc,
     currentFrame,
+    videoFrame,
+    tcOffsetFrames,
+    tcOffsetSource,
     firstSeconds,
     playing,
     muted,
@@ -95,6 +99,7 @@ export function VideoPanel({
     openNative,
     seekSeconds,
     seekToTc,
+    calibrateToTimecode,
     togglePlay,
     setCurrentTime,
     setDuration,
@@ -121,6 +126,7 @@ export function VideoPanel({
     max: number;
   } | null>(null);
   const [tcDraft, setTcDraft] = useState("00:00:00:00");
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
 
   const fps = fpsValue(snapshot.fps);
   const tcOptions = { fps, dropFrame: snapshot.dropFrame };
@@ -204,6 +210,25 @@ export function VideoPanel({
     }
     notify(`Vídeo ajustado a ${value}`);
   }, [notify, seekToTc, tcDraft]);
+
+  const openCalibration = useCallback(() => {
+    if (!hasMedia) {
+      notify("Carga un vídeo para calibrar el TC");
+      return;
+    }
+    setCalibrationOpen(true);
+  }, [hasMedia, notify]);
+
+  const confirmCalibration = useCallback(
+    (targetTc: string) => {
+      if (!calibrateToTimecode(targetTc)) {
+        notify("No se pudo calibrar: carga un vídeo primero");
+        return;
+      }
+      notify(`TC calibrado · ${targetTc} en el fotograma actual`);
+    },
+    [calibrateToTimecode, notify],
+  );
 
   // Vue de frames nativos de libVLC. El estado del reproductor vive en Rust y
   // en PlayerContext; este efecto solo pinta la superficie visible.
@@ -534,7 +559,7 @@ export function VideoPanel({
   );
 
   const mediaTime = useMemo(() => {
-    const total = Math.max(0, firstSeconds + currentTime);
+    const total = Math.max(0, currentTime);
     const hours = Math.floor(total / 3600);
     const minutes = Math.floor((total % 3600) / 60);
     const seconds = Math.floor(total % 60);
@@ -543,7 +568,7 @@ export function VideoPanel({
       2,
       "0",
     )}.${String(millis).padStart(3, "0")}`;
-  }, [currentTime, firstSeconds]);
+  }, [currentTime]);
 
   const missingTc = snapshot.counters.missingTc;
 
@@ -621,10 +646,15 @@ export function VideoPanel({
       />
       {classic && hasMedia ? (
         <div className="mr2-burn pointer-events-none absolute inset-0 select-none">
-          <div className="absolute left-[2.5%] top-[5%] text-[#f6e34b]">
+          <button
+            type="button"
+            onClick={openCalibration}
+            title="Calibrar TC (Syncro / TC)"
+            className="pointer-events-auto absolute left-[2.5%] top-[5%] cursor-pointer text-left text-[#f6e34b] hover:text-white focus-visible:outline-none"
+          >
             <div className="font-mono text-[10px] font-bold">SMPTE</div>
             <div className="font-mono text-[clamp(12px,1.35vw,19px)] font-semibold">{currentTc}</div>
-          </div>
+          </button>
           <div className="absolute left-1/2 top-[5%] w-[46%] -translate-x-1/2 text-center text-[#f6e34b]">
             <div className="truncate text-[clamp(13px,1.5vw,22px)] font-bold">{snapshot.title}</div>
             <div className="font-mono text-[9px] text-[#f6e34b]/85">{today}</div>
@@ -648,9 +678,14 @@ export function VideoPanel({
       ) : null}
       {!classic ? (
         <>
-          <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[9px] text-white/85">
+          <button
+            type="button"
+            onClick={openCalibration}
+            title="Calibrar TC (Syncro / TC)"
+            className="absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[9px] text-white/85 hover:bg-black/85 hover:text-white"
+          >
             {currentTc}
-          </div>
+          </button>
           {activeTake ? (
             <div className="pointer-events-none absolute right-2 top-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[9px] text-brass">
               TAKE #{activeTake.key}
@@ -687,13 +722,31 @@ export function VideoPanel({
               {missingTc > 0 ? `${missingTc} TC PENDIENTES` : "SINCRO OK"}
             </span>
           </div>
-          <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-baseline gap-2">
-            <span className="mr2-status-tc rounded-[2px] px-3 py-1 text-[clamp(20px,2.1vw,32px)] font-bold tabular-nums">
-              {currentTc.slice(0, 8)}
-            </span>
-            <span className="font-mono text-[9px] text-[#cfcfcf]">
-              {snapshot.fps} fps{snapshot.dropFrame ? " · DF" : ""}
-            </span>
+          <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5">
+            <div className="flex items-baseline gap-2">
+              <button
+                type="button"
+                onClick={openCalibration}
+                title="Calibrar TC (Syncro / TC)"
+                className="mr2-status-tc pointer-events-auto cursor-pointer rounded-[2px] px-3 py-1 text-[clamp(20px,2.1vw,32px)] font-bold tabular-nums hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f6e34b]"
+              >
+                {currentTc}
+              </button>
+              <span className="font-mono text-[9px] text-[#cfcfcf]">
+                {snapshot.fps} fps{snapshot.dropFrame ? " · DF" : ""}
+              </span>
+            </div>
+            {hasMedia && tcOffsetSource === "none" ? (
+              <span className="rounded-[2px] border border-[#f2b33d]/60 bg-black/50 px-1.5 py-0.5 font-mono text-[8px] font-bold uppercase tracking-[0.08em] text-[#f2b33d]">
+                SIN TC EMBEBIDO · CALIBRAR
+              </span>
+            ) : tcOffsetSource !== "none" ? (
+              <span className="rounded-[2px] bg-black/40 px-1.5 py-0.5 font-mono text-[7px] uppercase tracking-[0.08em] text-[#9fd0ff]">
+                TC {tcOffsetSource === "embedded" ? "EMBEBIDO" : "MANUAL"} ·{" "}
+                {tcOffsetFrames >= 0 ? "+" : ""}
+                {tcOffsetFrames} f
+              </span>
+            ) : null}
           </div>
           <div className="ml-auto flex items-center gap-2">
             <span className="font-mono text-[10px] uppercase text-[#ff6b4a]">
@@ -833,6 +886,10 @@ export function VideoPanel({
             onToggleShortTc={onToggleShortTc}
             secondsStep={snapshot.settings.secondsStep}
             slots={snapshot.settings.slots}
+            tcOffsetFrames={tcOffsetFrames}
+            tcOffsetSource={tcOffsetSource}
+            hasMedia={hasMedia}
+            onCalibrate={openCalibration}
             onMacro={(id) => window.dispatchEvent(new CustomEvent("pauta:macro", { detail: id }))}
             onNotify={notify}
             onRefresh={refresh}
@@ -946,6 +1003,32 @@ export function VideoPanel({
             >
               Auto-seguir TC
             </button>
+            <button
+              type="button"
+              className={[
+                "rounded border px-1.5 py-0.5",
+                tcOffsetSource === "none"
+                  ? "border-warning/50 bg-warning/10 text-warning"
+                  : "border-brass/40 bg-brass/10 text-brass",
+              ].join(" ")}
+              onClick={openCalibration}
+              title="Calibrar el TC mostrado al quemado en imagen (Syncro / TC)"
+            >
+              Syncro / TC
+            </button>
+            {hasMedia && tcOffsetSource === "none" ? (
+              <span className="rounded border border-warning/40 px-1 py-0.5 font-mono text-[8px] uppercase tracking-[0.08em] text-warning">
+                SIN TC EMBEBIDO · CALIBRAR
+              </span>
+            ) : tcOffsetSource !== "none" ? (
+              <span
+                className="rounded border border-line px-1 py-0.5 font-mono text-[8px] text-ink-3"
+                title={`Offset ${tcOffsetFrames} frames · ${tcOffsetSource}`}
+              >
+                TC {tcOffsetSource === "embedded" ? "EMB" : "MAN"} {tcOffsetFrames >= 0 ? "+" : ""}
+                {tcOffsetFrames} f
+              </span>
+            ) : null}
             <button
               type="button"
               className={[
@@ -1213,6 +1296,18 @@ export function VideoPanel({
           </div>
         </>
       )}
+
+      <TimecodeCalibrationDialog
+        open={calibrationOpen}
+        currentTc={currentTc}
+        videoFrame={videoFrame}
+        fps={snapshot.fps}
+        dropFrame={snapshot.dropFrame}
+        offsetFrames={tcOffsetFrames}
+        source={tcOffsetSource}
+        onConfirm={confirmCalibration}
+        onClose={() => setCalibrationOpen(false)}
+      />
     </section>
   );
 }

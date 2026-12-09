@@ -12,6 +12,9 @@ export type LayoutMode = "estudio" | "clasica";
 
 export type SaveState = "saved" | "dirty" | "saving" | "error";
 
+/** Origen del offset de TC del vídeo. */
+export type TcOffsetSource = "none" | "embedded" | "manual";
+
 export interface AppInfo {
   name: string;
   version: string;
