@@ -1,4 +1,29 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "PAU·TA"
+  "productName": "PAUTA",
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["pta"],
+        "name": "Proyecto PAUTA",
+        "description": "Proyecto de pautado y doblaje PAUTA",
+        "role": "Editor",
+        "mimeType": "application/x-pauta-project"
+      },
+      {
+        "ext": ["mr2x"],
+        "name": "Proyecto PAUTA",
+        "description": "Proyecto de pautado y doblaje PAUTA",
+        "role": "Editor",
+        "mimeType": "application/x-pauta-project"
+      },
+      {
+        "ext": ["mr2"],
+        "name": "Proyecto MR2 (legacy)",
+        "description": "Proyecto MR2-Dubbing (importacion)",
+        "role": "Viewer",
+        "mimeType": "application/x-mr2-project"
+      }
+    ]
+  }
 }
