@@ -1,0 +1,332 @@
+import { useMemo, useState } from "react";
+import { Icon } from "../../components/Icons";
+import { useStudio } from "../../state/StudioContext";
+import { downloadText, slug, toCsv } from "../../lib/download";
+import { formatNumber } from "../../lib/format";
+import { ClassicGraphView } from "./ClassicGraphView";
+import type { GraphMark, LayoutMode } from "../../types";
+
+export function GraphView({ layout = "estudio" }: { layout?: LayoutMode }) {
+  if (layout === "clasica") return <ClassicGraphView />;
+  return <GraphViewStudio />;
+}
+
+const marks: Array<{ value: GraphMark; label: string; tone: string }> = [
+  { value: "X", label: "Intervención", tone: "text-ink" },
+  { value: "ST", label: "Soundtrack", tone: "text-info" },
+  { value: "VO", label: "Versión original", tone: "text-warning" },
+  { value: "R", label: "Repica", tone: "text-revision" },
+  { value: "S", label: "Subtitula", tone: "text-ink-2" },
+  { value: "O", label: "Otra marca", tone: "text-success" },
+];
+
+const markClass: Record<GraphMark, string> = {
+  X: "bg-take/15 text-take",
+  ST: "bg-info/15 text-info",
+  VO: "bg-warning/15 text-warning",
+  R: "bg-revision/15 text-revision",
+  S: "bg-ink/10 text-ink-2",
+  O: "bg-success/15 text-success",
+};
+
+function GraphViewStudio() {
+  const { snapshot, applyMark, setCastMember, notify, refresh } = useStudio();
+  const [query, setQuery] = useState("");
+  const [selectedMark, setSelectedMark] = useState<GraphMark>("X");
+  const [onlyWithTakes, setOnlyWithTakes] = useState(false);
+  const [withoutActor, setWithoutActor] = useState(false);
+  const [withRevision, setWithRevision] = useState(false);
+  const [castOpen, setCastOpen] = useState(false);
+
+  const revisionKeys = useMemo(
+    () => new Set(snapshot.takes.filter((take) => take.state === "revision").map((take) => take.key)),
+    [snapshot.takes],
+  );
+
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return snapshot.graph.rows.filter((row) => {
+      if (needle && !row.character.toLowerCase().includes(needle) && !row.actor.toLowerCase().includes(needle)) {
+        return false;
+      }
+      if (onlyWithTakes && row.total === 0) return false;
+      if (withoutActor && row.actor.trim()) return false;
+      if (withRevision && !Object.keys(row.marks).some((key) => revisionKeys.has(key))) return false;
+      return true;
+    });
+  }, [snapshot.graph.rows, query, onlyWithTakes, withoutActor, withRevision, revisionKeys]);
+
+  const visibleTakeKeys = useMemo(() => {
+    const used = new Set<string>();
+    for (const row of rows) for (const key of Object.keys(row.marks)) used.add(key);
+    return snapshot.graph.takeKeys.filter((key) => used.has(key));
+  }, [rows, snapshot.graph.takeKeys]);
+
+  const takeTotals = useMemo(
+    () =>
+      visibleTakeKeys.map(
+        (key) => rows.filter((row) => row.marks[key] !== undefined).length,
+      ),
+    [rows, visibleTakeKeys],
+  );
+
+  const exportCsv = () => {
+    const header = ["Personaje", "Actor", "Total", "Apariciones", ...visibleTakeKeys];
+    const body = rows.map((row) => [
+      row.character,
+      row.actor || "Sin asignar",
+      row.total,
+      row.appearances,
+      ...visibleTakeKeys.map((key) => row.marks[key] ?? ""),
+    ]);
+    const footer = ["TOTALES", "", "", "", ...takeTotals];
+    downloadText(
+      `${slug(snapshot.title)} GRAFICO.csv`,
+      toCsv([header, ...body, footer]),
+      "text/csv;charset=utf-8",
+    );
+    notify(`El Gráfico exportado · ${rows.length} personajes`);
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-2">
+        <div className="mr-1 flex items-center gap-2">
+          <Icon name="graph" size={15} className="text-brass" />
+          <div>
+            <div className="pt-label">El Gráfico</div>
+            <div className="text-[11px] text-ink-2">Matriz personaje × take</div>
+          </div>
+        </div>
+
+        <div className="ml-2 flex items-center gap-1 rounded-md border border-line bg-surface-2 p-0.5">
+          {marks.map((mark) => (
+            <button
+              key={mark.value}
+              type="button"
+              onClick={() => setSelectedMark(mark.value)}
+              className={[
+                "rounded px-2 py-1 font-mono text-[10px] transition-colors",
+                selectedMark === mark.value ? "bg-surface-4 text-brass" : "text-ink-3 hover:text-ink-2",
+              ].join(" ")}
+              title={mark.label}
+            >
+              {mark.value}
+            </button>
+          ))}
+        </div>
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Filtrar personaje o actor…"
+            className="pt-field h-7 w-[190px]"
+          />
+          <button type="button" className="pt-button h-7 px-2" onClick={refresh}>
+            <Icon name="refresh" size={12} />
+            Actualizar
+          </button>
+          <button type="button" className="pt-button h-7 px-2" onClick={exportCsv}>
+            <Icon name="download" size={12} />
+            CSV
+          </button>
+          <button type="button" className="pt-button h-7 px-2" onClick={() => setCastOpen((value) => !value)}>
+            <Icon name="users" size={12} />
+            Cast
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1/70 px-3 py-1.5 text-[10px] text-ink-3">
+        {[
+          [onlyWithTakes, setOnlyWithTakes, "Solo con takes"],
+          [withoutActor, setWithoutActor, "Sin actor"],
+          [withRevision, setWithRevision, "Con revisión"],
+        ].map(([value, setter, label]) => (
+          <button
+            key={String(label)}
+            type="button"
+            onClick={() => (setter as (value: boolean) => void)(!(value as boolean))}
+            className={[
+              "rounded border px-1.5 py-0.5 transition-colors",
+              value ? "border-brass/35 bg-brass/10 text-brass" : "border-line text-ink-3 hover:text-ink-2",
+            ].join(" ")}
+          >
+            {label as string}
+          </button>
+        ))}
+        <span className="flex items-center gap-1">
+          <span className="h-2 w-2 rounded-sm bg-take" /> take normal
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="h-2 w-2 rounded-sm bg-revision" /> revisión
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="h-2 w-2 rounded-sm bg-warning" /> sin TC / pendiente
+        </span>
+        <span className="ml-auto font-mono">
+          {snapshot.settings.graphLines} líneas / página · TotTk ↓
+        </span>
+      </div>
+
+      <div className="flex min-h-0 flex-1 overflow-hidden p-3">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-auto rounded-md border border-line bg-surface-1">
+            <table className="w-max min-w-full border-collapse text-[10px]">
+              <thead className="sticky top-0 z-20 bg-surface-2">
+                <tr>
+                  <th className="sticky left-0 z-30 min-w-[200px] border-b border-r border-line bg-surface-2 px-3 py-2 text-left font-medium text-ink-2">
+                    Personaje / actor
+                  </th>
+                  <th className="border-b border-line px-2 py-2 text-center font-mono font-medium text-brass">Tot</th>
+                  <th className="border-b border-line px-2 py-2 text-center font-mono font-medium text-ink-3">Apar.</th>
+                  {visibleTakeKeys.map((key, index) => {
+                    const take = snapshot.takes.find((item) => item.key === key);
+                    return (
+                      <th
+                        key={key}
+                        className={[
+                          "min-w-[40px] border-b border-l border-line px-1 py-1.5 text-center font-mono font-medium",
+                          take?.state === "revision" ? "text-revision" : "text-ink-3",
+                          take?.state === "missing-tc" ? "bg-warning/5" : "",
+                        ].join(" ")}
+                        title={take ? `${key} · ${take.tc || "sin TC"} · ${take.characters.join(", ")}` : key}
+                      >
+                        <div>{key}</div>
+                        <div className="text-[8px] font-normal text-ink-3/70">
+                          {takeTotals[index] ?? 0}
+                        </div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.character} className="group border-b border-line/70 last:border-0 hover:bg-surface-2">
+                    <th className="sticky left-0 z-10 border-r border-line bg-surface-1 px-3 py-1.5 text-left group-hover:bg-surface-2">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: row.color }} />
+                        <span className="font-medium text-ink">{row.character}</span>
+                        <span className="text-[9px] font-normal text-ink-3">{row.actor || "sin actor"}</span>
+                      </div>
+                    </th>
+                    <td className="px-2 py-1.5 text-center font-mono text-brass">{row.total}</td>
+                    <td className="px-2 py-1.5 text-center font-mono text-ink-3">{row.appearances}</td>
+                    {visibleTakeKeys.map((key) => {
+                      const mark = row.marks[key];
+                      return (
+                        <td key={key} className="border-l border-line/60 p-0 text-center">
+                          <button
+                            type="button"
+                            aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"}`}
+                            onClick={() => applyMark(row.character, key, selectedMark)}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              applyMark(row.character, key, null);
+                            }}
+                            className={[
+                              "flex h-7 w-full items-center justify-center font-mono transition-colors",
+                              mark ? "hover:bg-surface-3" : "text-ink-3/25 hover:bg-surface-3",
+                            ].join(" ")}
+                            title={`${row.character} × ${key} · ${mark ?? "sin marca"} (clic: ${selectedMark}, clic derecho: limpiar)`}
+                          >
+                            <span
+                              className={[
+                                "inline-flex h-5 min-w-5 items-center justify-center rounded px-1",
+                                mark ? markClass[mark] : "",
+                              ].join(" ")}
+                            >
+                              {mark ?? "·"}
+                            </span>
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="sticky bottom-0 z-20 bg-surface-2">
+                <tr>
+                  <td className="sticky left-0 z-10 border-r border-t border-line bg-surface-2 px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-ink-3">
+                    Totales por take
+                  </td>
+                  <td className="border-t border-line px-2 py-1.5 text-center font-mono text-brass">
+                    {rows.reduce((sum, row) => sum + row.total, 0)}
+                  </td>
+                  <td className="border-t border-line px-2 py-1.5 text-center font-mono text-ink-3">
+                    {rows.reduce((sum, row) => sum + row.appearances, 0)}
+                  </td>
+                  {takeTotals.map((total, index) => (
+                    <td
+                      key={visibleTakeKeys[index]}
+                      className="border-l border-t border-line px-1 py-1.5 text-center font-mono text-ink-3"
+                    >
+                      {total}
+                    </td>
+                  ))}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-ink-3">
+            <span className="text-ink-2">Marca seleccionada:</span>
+            <span className="rounded bg-surface-3 px-1.5 py-0.5 font-mono text-brass">{selectedMark}</span>
+            <span>Clic aplica la marca · clic derecho limpia la celda.</span>
+            <span className="ml-auto">{formatNumber(rows.length)} personajes · {visibleTakeKeys.length} takes</span>
+          </div>
+        </div>
+
+        {castOpen ? (
+          <aside className="ml-2 flex w-[280px] shrink-0 flex-col rounded-md border border-line bg-surface-1">
+            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+              <Icon name="users" size={13} className="text-brass" />
+              <span className="text-[11px] font-medium text-ink">Cast</span>
+              <span className="ml-auto text-[9px] text-ink-3">{snapshot.characters.length} personajes</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {snapshot.characters.map((member) => (
+                <div key={member.character} className="mb-1.5 rounded border border-line bg-surface-2 p-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full" style={{ background: member.color }} />
+                    <span className="text-[10px] font-medium text-ink">{member.character}</span>
+                    <span className="ml-auto font-mono text-[9px] text-brass">{member.takes} tk</span>
+                  </div>
+                  <input
+                    value={member.actor}
+                    onChange={(event) => setCastMember(member.character, event.target.value)}
+                    placeholder="Actor…"
+                    className="pt-field mt-1.5 h-6 w-full text-[10px]"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-line p-2">
+              <button
+                type="button"
+                className="pt-button w-full justify-center text-[10px]"
+                onClick={() => {
+                  let index = 0;
+                  for (const member of snapshot.characters) {
+                    if (member.actor.trim()) continue;
+                    const actor = ["Ana Lindo", "Jorge García", "Pedro González", "Eva López", "Augusto Grande", "Carlos Fernández"][
+                      index % 6
+                    ];
+                    if (actor) setCastMember(member.character, actor);
+                    index += 1;
+                  }
+                  notify("Reparto automático aplicado a personajes sin actor");
+                }}
+              >
+                <Icon name="layers" size={11} />
+                Reparto automático
+              </button>
+            </div>
+          </aside>
+        ) : null}
+      </div>
+    </div>
+  );
+}

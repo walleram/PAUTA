@@ -1,0 +1,1141 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AppMenu } from "./components/AppMenu";
+import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
+import { Sidebar } from "./components/Sidebar";
+import { BackupDialog } from "./components/BackupDialog";
+import { ImportPreviewDialog } from "./components/ImportPreviewDialog";
+import { SplashScreen } from "./components/SplashScreen";
+import { StatusBar } from "./components/StatusBar";
+import { TitleBar } from "./components/TitleBar";
+import { WelcomeScreen } from "./components/WelcomeScreen";
+import { ConvocatoriasView } from "./features/convocatorias/ConvocatoriasView";
+import { DubCardView } from "./features/dubcard/DubCardView";
+import { EditorView } from "./features/editor/EditorView";
+import { PautadoDialog } from "./features/editor/PautadoDialog";
+import { EstadilloView } from "./features/estadillo/EstadilloView";
+import { GraphView } from "./features/graph/GraphView";
+import { SettingsView } from "./features/settings/SettingsView";
+import {
+  exportSave,
+  getAppInfo,
+  cnvImportDialog,
+  importDocxDialog,
+  importSrtDialog,
+  isTauri,
+  legacyProjectSave,
+  mr2xLoad,
+  mr2xOpenDialog,
+  mr2xSave,
+  mr2xSaveDialog,
+  projectOpenDialog,
+  projectRead,
+  projectSaveDialog,
+  projectWrite,
+  scriptLoadPath,
+  scriptOpenDialog,
+  takePendingOpen,
+  textTool,
+  type ImportDto,
+} from "./lib/ipc";
+import { downloadText, slug } from "./lib/download";
+import { formatTimecode, fpsValue, parseTimecode } from "./lib/timecode";
+import { StudioProvider, useStudio } from "./state/StudioContext";
+import { PlayerProvider, usePlayer } from "./state/PlayerContext";
+import type { LayoutMode, Theme, ViewId } from "./types";
+
+const viewLabels: Record<ViewId, string> = {
+  editor: "Editor / Vídeo",
+  graph: "El Gráfico",
+  estadillo: "Estadillo",
+  convocatorias: "Convocatorias",
+  dubcard: "DubCard",
+  settings: "Ajustes",
+};
+
+const viewOrder: ViewId[] = ["editor", "graph", "estadillo", "convocatorias", "dubcard", "settings"];
+
+function getInitialTheme(): Theme {
+  const stored = localStorage.getItem("pauta.theme");
+  if (stored === "light" || stored === "dark") {
+    return stored;
+  }
+  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function getInitialLayout(): LayoutMode {
+  const stored = localStorage.getItem("pauta.layout");
+  return stored === "estudio" || stored === "clasica" ? stored : "clasica";
+}
+
+function getInitialSidebarVisible(): boolean {
+  return localStorage.getItem("pauta.sidebarHidden") !== "true";
+}
+
+function StudioApp() {
+  const {
+    snapshot,
+    activeTake,
+    saveState,
+    message,
+    notify,
+    save,
+    hasProject,
+    loadDemo,
+    agendaPlan,
+    refresh,
+    newProject,
+    openProject,
+    closeProject,
+    projectPath,
+    setProjectPath,
+    exportProject,
+    importProject,
+    scriptText,
+    setScriptText,
+    buildStoredProject,
+    loadStoredProject,
+    buildExportRequest,
+    settingsContent,
+    cast,
+    setCast,
+    setAgenda,
+    setProjectTitle,
+    setTeam,
+    undoScript,
+    redoScript,
+    canUndo,
+    canRedo,
+    selectTake,
+  } = useStudio();
+  const {
+    hasMedia,
+    openFile: openVideoFile,
+    openNative: openVlc,
+    followCursor,
+    autoScroll,
+    setFollowCursor,
+    setAutoScroll,
+  } = usePlayer();
+  const [view, setView] = useState<ViewId>("editor");
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [layout, setLayout] = useState<LayoutMode>(getInitialLayout);
+  const [sidebarVisible, setSidebarVisible] = useState(getInitialSidebarVisible);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"close-project" | "quit" | null>(null);
+  const [pautadoMode, setPautadoMode] = useState<"adaptive" | "character" | null>(null);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [importPreview, setImportPreview] = useState<ImportDto | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileModeRef = useRef<"project" | "script">("project");
+  const saveStateRef = useRef(saveState);
+  const allowCloseRef = useRef(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("pauta.theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("pauta.layout", layout);
+  }, [layout]);
+
+  useEffect(() => {
+    localStorage.setItem("pauta.sidebarHidden", String(!sidebarVisible));
+  }, [sidebarVisible]);
+
+  const toggleLayout = () => {
+    const next: LayoutMode = layout === "clasica" ? "estudio" : "clasica";
+    setLayout(next);
+    notify(next === "clasica" ? "Vista clásica MR2 · panel de vídeo a la izquierda" : "Vista Estudio · paneles completos");
+  };
+
+  const toggleSidebar = () => {
+    if (layout === "clasica") {
+      setLayout("estudio");
+      setSidebarVisible(true);
+      notify("Vista Estudio · menú lateral visible");
+      return;
+    }
+    const next = !sidebarVisible;
+    setSidebarVisible(next);
+    notify(next ? "Menú lateral oculto · más espacio para el vídeo" : "Menú lateral visible");
+  };
+
+  const saveProjectToDisk = async (forceDialog = false): Promise<boolean> => {
+    const content = exportProject();
+    let target = forceDialog ? null : projectPath;
+    if (!target) {
+      if (isTauri) {
+        target = await projectSaveDialog(snapshot.title);
+      } else {
+        const base = slug(snapshot.title) || "PROYECTO";
+        downloadText(`${base}.PTA`, content, "application/json");
+        save();
+        notify(`Proyecto descargado como ${base}.PTA`);
+        return true;
+      }
+    }
+    if (!target) return false;
+    const written = await projectWrite(target, content);
+    if (!written) {
+      notify("No se pudo guardar el proyecto");
+      return false;
+    }
+    setProjectPath(written);
+    save();
+    notify(`Proyecto guardado: ${written}`);
+    return true;
+  };
+
+  const saveProject = () => {
+    if (projectPath?.toLowerCase().endsWith(".mr2x")) {
+      void saveMr2x();
+      return;
+    }
+    void saveProjectToDisk(false);
+  };
+
+  const saveAs = () => {
+    void saveProjectToDisk(true);
+  };
+
+  const saveMr2x = async (): Promise<boolean> => {
+    if (!isTauri) {
+      notify("La persistencia .mr2x está disponible en la app de escritorio");
+      return false;
+    }
+    let target = projectPath?.toLowerCase().endsWith(".mr2x") ? projectPath : null;
+    if (!target) target = await mr2xSaveDialog(snapshot.title);
+    if (!target) return false;
+    const saved = await mr2xSave(target, buildStoredProject());
+    if (!saved) {
+      notify("No se pudo guardar el proyecto .mr2x");
+      return false;
+    }
+    setProjectPath(saved.path);
+    save();
+    notify(`Proyecto .mr2x guardado · ${Math.round(saved.bytes / 1024)} KB`);
+    return true;
+  };
+
+  const openMr2x = async () => {
+    if (!isTauri) {
+      notify("La apertura .mr2x está disponible en la app de escritorio");
+      return;
+    }
+    const path = await mr2xOpenDialog();
+    if (!path) return;
+    const project = await mr2xLoad(path);
+    if (!project) {
+      notify("No se pudo leer el proyecto .mr2x");
+      return;
+    }
+    loadStoredProject(project);
+    setProjectPath(path);
+    setView("editor");
+    notify(`Proyecto .mr2x abierto: ${project.title || path}`);
+  };
+
+  const importSrt = async () => {
+    if (!isTauri) {
+      notify("La importación SRT está disponible en la app de escritorio");
+      return;
+    }
+    const dto = await importSrtDialog({
+      fps: snapshot.fps,
+      dropFrame: snapshot.dropFrame,
+      character: "SUBTÍTULO",
+      language: "both",
+    });
+    if (!dto) return;
+    setImportPreview(dto);
+  };
+
+  const importDocx = async () => {
+    if (!isTauri) {
+      notify("La importación DOCX está disponible en la app de escritorio");
+      return;
+    }
+    const dto = await importDocxDialog({ knownCharacters: snapshot.characters.map((item) => item.character) });
+    if (!dto) return;
+    setImportPreview(dto);
+  };
+
+  const applyImport = (mode: "replace" | "append") => {
+    if (!importPreview) return;
+    const next =
+      mode === "replace"
+        ? importPreview.text
+        : scriptText.trim()
+          ? `${scriptText.replace(/\s+$/, "")}\n\n${importPreview.text}`
+          : importPreview.text;
+    setScriptText(next);
+    notify(
+      `${importPreview.kind === "docx" ? "DOCX" : "SRT"} importado: ${importPreview.imported} elementos · ${
+        mode === "replace" ? "guion reemplazado" : "añadido al final"
+      }`,
+    );
+    setImportPreview(null);
+    setView("editor");
+  };
+
+  const importCnv = async () => {
+    if (!isTauri) {
+      notify("La importación cnv está disponible en la app de escritorio");
+      return;
+    }
+    const dto = await cnvImportDialog();
+    if (!dto) return;
+    if (dto.title.trim()) setProjectTitle(dto.title);
+    setTeam({
+      director: dto.director,
+      assistant: dto.assistant,
+      translator: dto.translator,
+      mixer: dto.mixer,
+    });
+    const palette = ["#3fae6a", "#d9534f", "#3e7bd6", "#d9a521", "#2fa8b8", "#b052c0", "#d97a2b", "#6c5ce7"];
+    setCast(
+      dto.cast.map((member, index) => ({
+        character: member.character,
+        actor: member.actor,
+        color: palette[index % palette.length] ?? "#71808f",
+        pending: member.pending,
+        takes: member.takes,
+      })),
+    );
+    setAgenda(
+      dto.agenda.map((convocation, index) => ({
+        id: `cnv-${index}-${convocation.date}`,
+        date: convocation.date,
+        shift: convocation.shift === "Tarde" ? "Tarde" : "Mañana",
+        room: convocation.room,
+        technician: convocation.technician,
+        assignments: convocation.assignments.map((assignment) => ({
+          actor: assignment.actor,
+          characters: assignment.characters,
+          takes: assignment.takes,
+          startMinute: assignment.startMinute,
+          takesPerHour: assignment.takesPerHour,
+          status: "confirmed",
+        })),
+      })),
+    );
+    notify(
+      `cnv importado · ${dto.cast.length} personajes · ${dto.agenda.length} convocatorias${
+        dto.warnings.length ? ` · ${dto.warnings.length} avisos` : ""
+      }`,
+    );
+  };
+
+  const runTextTool = async (action: "repair" | "remove-empty" | "strip-takes") => {
+    if (!isTauri) {
+      notify("Las herramientas de texto se ejecutan en la app de escritorio");
+      return;
+    }
+    const result = await textTool(scriptText, action);
+    if (!result) {
+      notify("No se pudo aplicar la herramienta de texto");
+      return;
+    }
+    setScriptText(result.text);
+    notify(
+      action === "strip-takes"
+        ? `Takes retirados · ${result.removedLines} líneas`
+        : action === "repair"
+          ? "Texto reparado (asteriscos y tabuladores)"
+          : "Líneas vacías eliminadas",
+    );
+  };
+
+  const exportLegacy = async () => {
+    if (!isTauri) {
+      notify("La exportación MR2 clásica está disponible en la app de escritorio");
+      return;
+    }
+    const dto = await legacyProjectSave({
+      title: snapshot.title,
+      script: scriptText,
+      settings: settingsContent || undefined,
+      actors: Array.from(new Set(cast.map((member) => member.actor).filter(Boolean))).join("\r\n") || undefined,
+      date: new Date().toISOString().slice(0, 10),
+    });
+    if (dto) notify(`Proyecto MR2 clásico exportado · ${dto.directory}`);
+  };
+
+  const runExport = async (
+    format:
+      | "pdf"
+      | "xlsx"
+      | "csv"
+      | "srt"
+      | "rtf"
+      | "xlm"
+      | "dubcard-bmp"
+      | "agenda-pdf"
+      | "agenda-csv",
+  ) => {
+    if (!isTauri) {
+      notify("La exportación está disponible en la app de escritorio");
+      return;
+    }
+    const dto = await exportSave(buildExportRequest(format));
+    if (!dto) {
+      notify("Exportación cancelada");
+      return;
+    }
+    notify(`Exportado ${format.toUpperCase()} · ${dto.path} · ${Math.round(dto.bytes / 1024)} KB`);
+  };
+
+  const openPath = async (path: string) => {
+    if (path.toLowerCase().endsWith(".mr2x")) {
+      const project = await mr2xLoad(path);
+      if (project) {
+        loadStoredProject(project);
+        setProjectPath(path);
+        setView("editor");
+        notify(`Proyecto .mr2x abierto: ${project.title || path}`);
+      } else {
+        notify("No se pudo leer el proyecto .mr2x");
+      }
+      return;
+    }
+    if (path.toLowerCase().endsWith(".pta")) {
+      const content = await projectRead(path);
+      if (content) {
+        importProject(content, path);
+        setView("editor");
+      } else {
+        notify("No se pudo leer el proyecto .PTA");
+      }
+      return;
+    }
+    const dto = await scriptLoadPath(path);
+    if (dto) {
+      openProject(dto.text, dto.name, dto.title);
+      setProjectPath(null);
+      setView("editor");
+      notify(`Guion cargado: ${dto.title}`);
+    } else {
+      notify("No se pudo cargar el guion seleccionado");
+    }
+  };
+
+  const openProjectFile = () => {
+    if (isTauri) {
+      void projectOpenDialog().then((path) => {
+        if (path) void openPath(path);
+      });
+    } else {
+      fileModeRef.current = "project";
+      fileInputRef.current?.click();
+    }
+  };
+
+  useEffect(() => {
+    if (!isTauri) return;
+    void takePendingOpen().then((path) => {
+      if (path) void openPath(path);
+    });
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) => {
+      void listen<string>("pauta:open-path", (event) => {
+        if (event.payload) void openPath(event.payload);
+      }).then((dispose) => {
+        unlisten = dispose;
+      });
+    });
+    return () => unlisten?.();
+    // Solo al montar: la apertura externa usa el estado inicial del estudio.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadScript = () => {
+    if (isTauri) {
+      void (async () => {
+        const dto = await scriptOpenDialog();
+        if (!dto) return;
+        openProject(dto.text, dto.name, dto.title);
+        setProjectPath(null);
+        setView("editor");
+      })();
+    } else {
+      fileModeRef.current = "script";
+      fileInputRef.current?.click();
+    }
+  };
+
+  const projectInfo = () => {
+    notify(
+      `${snapshot.title} · ${snapshot.fps} fps · ${snapshot.counters.takes} takes · ${
+        projectPath ?? "sin guardar en disco"
+      }`,
+    );
+  };
+
+  const forceQuit = () => {
+    allowCloseRef.current = true;
+    if (isTauri) {
+      void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().close());
+    } else {
+      window.close();
+    }
+  };
+
+  const requestQuit = () => {
+    if (saveState === "dirty") {
+      setPendingAction("quit");
+    } else {
+      forceQuit();
+    }
+  };
+
+  const requestCloseProject = () => {
+    if (saveState === "dirty") {
+      setPendingAction("close-project");
+    } else {
+      closeProject();
+    }
+  };
+
+  const executePendingAction = () => {
+    const action = pendingAction;
+    setPendingAction(null);
+    if (action === "close-project") {
+      closeProject();
+    } else if (action === "quit") {
+      forceQuit();
+    }
+  };
+
+  const saveBeforeClosing = async () => {
+    const saved = projectPath?.toLowerCase().endsWith(".mr2x")
+      ? await saveMr2x()
+      : await saveProjectToDisk(false);
+    if (saved) executePendingAction();
+  };
+
+  useEffect(() => {
+    saveStateRef.current = saveState;
+  }, [saveState]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+      void getCurrentWindow()
+        .onCloseRequested((event) => {
+          if (!allowCloseRef.current && saveStateRef.current === "dirty") {
+            event.preventDefault();
+            setPendingAction("quit");
+          }
+        })
+        .then((dispose) => {
+          unlisten = dispose;
+        });
+    });
+    return () => unlisten?.();
+  }, []);
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (saveStateRef.current !== "dirty") return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  useEffect(() => {
+    const onSaveRequest = () => saveProject();
+    window.addEventListener("pauta:save-project", onSaveRequest);
+    return () => window.removeEventListener("pauta:save-project", onSaveRequest);
+  });
+
+  useEffect(() => {
+    void getAppInfo().then((info) => {
+      if (info) {
+        notify(`${info.name} ${info.version} · spec ${info.specVersion} · motor Tauri ${info.tauriVersion}`);
+      }
+    });
+  }, [notify]);
+
+  const toggleTheme = () => setTheme((current) => (current === "dark" ? "light" : "dark"));
+
+  const changeView = (next: ViewId) => {
+    setView(next);
+    notify(`Vista: ${viewLabels[next]}`);
+  };
+
+  const dispatchMacro = (id: string) => {
+    setView("editor");
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("pauta:macro", { detail: id }));
+    }, 40);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(true);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && /^[1-6]$/.test(event.key)) {
+        event.preventDefault();
+        const next = viewOrder[Number(event.key) - 1];
+        if (next) changeView(next);
+        return;
+      }
+      if (typing) return;
+      if (/^[1-6]$/.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const next = viewOrder[Number(event.key) - 1];
+        if (next) {
+          event.preventDefault();
+          changeView(next);
+        }
+      }
+      if (event.key.toLowerCase() === "t") {
+        toggleTheme();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        toggleLayout();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [layout, sidebarVisible, notify]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable;
+      const scriptFocused = target?.dataset.pautaScript === "true";
+      const key = event.key.toLowerCase();
+      if (key === "z" || key === "y") {
+        if (typing && !scriptFocused) return;
+        event.preventDefault();
+        if (key === "y" || event.shiftKey) redoScript();
+        else undoScript();
+        return;
+      }
+      if (key === "n") {
+        event.preventDefault();
+        newProject();
+      } else if (key === "o" && event.shiftKey) {
+        event.preventDefault();
+        loadScript();
+      } else if (key === "o") {
+        event.preventDefault();
+        openProjectFile();
+      } else if (key === "s" && event.shiftKey) {
+        event.preventDefault();
+        saveAs();
+      } else if (key === "s") {
+        event.preventDefault();
+        saveProject();
+      } else if (key === "u") {
+        event.preventDefault();
+        projectInfo();
+      } else if (key === "r") {
+        event.preventDefault();
+        setBackupOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [newProject, saveAs, projectInfo, saveProject, openProjectFile, loadScript, undoScript, redoScript]);
+
+  const commands = useMemo<PaletteCommand[]>(() => {
+    const go = (id: ViewId) => () => changeView(id);
+    const takeCommands: PaletteCommand[] = snapshot.takes.map((take) => ({
+      id: `take.${take.key}`,
+      label: `TAKE #${take.key} · ${take.tc || "sin TC"} · ${take.characters.join(", ") || "sin personajes"}`,
+      group: "Takes",
+      hint: take.state === "revision" ? "revisión" : undefined,
+      run: () => {
+        selectTake(take.key);
+        changeView("editor");
+        notify(`Take #${take.key} · ${take.tc || "sin TC"}`);
+      },
+    }));
+    const characterCommands: PaletteCommand[] = snapshot.characters.map((character) => ({
+      id: `character.${character.character}`,
+      label: `${character.character} · ${character.actor || "sin actor"} · ${character.takes} takes`,
+      group: "Personajes",
+      run: () => {
+        changeView("graph");
+        notify(`${character.character} · ${character.actor || "sin actor"} · ${character.takes} takes`);
+      },
+    }));
+    return [
+      ...takeCommands,
+      ...characterCommands,
+      { id: "view.editor", label: "Ir a Editor / Vídeo", group: "Ir a", shortcut: "⌘1", run: go("editor") },
+      { id: "view.graph", label: "Ir a El Gráfico", group: "Ir a", shortcut: "⌘2", run: go("graph") },
+      { id: "view.estadillo", label: "Ir a Estadillo", group: "Ir a", shortcut: "⌘3", run: go("estadillo") },
+      { id: "view.convocatorias", label: "Ir a Convocatorias", group: "Ir a", shortcut: "⌘4", run: go("convocatorias") },
+      { id: "view.dubcard", label: "Ir a DubCard", group: "Ir a", shortcut: "⌘5", run: go("dubcard") },
+      { id: "view.settings", label: "Ir a Ajustes", group: "Ir a", shortcut: "⌘6", run: go("settings") },
+      {
+        id: "view.layout.toggle",
+        label: layout === "clasica" ? "Cambiar a vista Estudio" : "Cambiar a vista Clásica MR2",
+        group: "Disposición",
+        shortcut: "⌘⇧M",
+        hint:
+          layout === "clasica"
+            ? "Paneles completos con rail de takes e inspector."
+            : "Vídeo grande a la izquierda y guion a la derecha.",
+        run: toggleLayout,
+      },
+      {
+        id: "view.sidebar.toggle",
+        label: sidebarVisible ? "Ocultar menú lateral" : "Mostrar menú lateral",
+        group: "Disposición",
+        shortcut: "⌘⇧B",
+        hint: sidebarVisible ? "Gana espacio para el vídeo y el guion." : "Recupera la navegación entre vistas.",
+        run: toggleSidebar,
+      },
+      {
+        id: "macro.f1",
+        label: "Macro F1 · sustituir por /(TC)",
+        group: "Macros",
+        shortcut: "F1",
+        run: () => dispatchMacro("F1"),
+      },
+      {
+        id: "macro.f2",
+        label: "Macro F2 · ciclar modo TC",
+        group: "Macros",
+        shortcut: "F2",
+        run: () => dispatchMacro("F2"),
+      },
+      {
+        id: "macro.f3",
+        label: "Macro F3 · TC de subtítulo",
+        group: "Macros",
+        shortcut: "F3",
+        run: () => dispatchMacro("F3"),
+      },
+      {
+        id: "macro.f11",
+        label: "Macro F11 · ir al TC",
+        group: "Macros",
+        shortcut: "F11",
+        run: () => dispatchMacro("F11"),
+      },
+      {
+        id: "macro.f12",
+        label: "Macro F12 · cambio de secuencia",
+        group: "Macros",
+        shortcut: "F12",
+        run: () => dispatchMacro("F12"),
+      },
+      {
+        id: "graph.refresh",
+        label: "Recalcular El Gráfico y el Estadillo",
+        group: "Producción",
+        run: refresh,
+      },
+      {
+        id: "project.new",
+        label: "Nuevo proyecto",
+        group: "Proyecto",
+        shortcut: "⌘N",
+        run: newProject,
+      },
+      {
+        id: "project.demo",
+        label: "Cargar proyecto de ejemplo",
+        group: "Proyecto",
+        run: loadDemo,
+      },
+      {
+        id: "project.open",
+        label: "Abrir proyecto o guion…",
+        group: "Proyecto",
+        shortcut: "⌘O",
+        run: openProjectFile,
+      },
+      {
+        id: "project.loadScript",
+        label: "Cargar guion… (MR2 / RTF / TXT)",
+        group: "Proyecto",
+        shortcut: "⌘⇧O",
+        run: loadScript,
+      },
+      {
+        id: "project.save",
+        label: "Guardar proyecto",
+        group: "Proyecto",
+        shortcut: "⌘S",
+        run: saveProject,
+      },
+      {
+        id: "project.saveAs",
+        label: "Guardar como…",
+        group: "Proyecto",
+        shortcut: "⌘⇧S",
+        run: saveAs,
+      },
+      {
+        id: "project.saveMr2x",
+        label: "Guardar como .mr2x (SQLite)…",
+        group: "Proyecto",
+        run: () => void saveMr2x(),
+      },
+      {
+        id: "project.openMr2x",
+        label: "Abrir proyecto .mr2x…",
+        group: "Proyecto",
+        run: () => void openMr2x(),
+      },
+      {
+        id: "project.importCnv",
+        label: "Importar base cnv (Access)…",
+        group: "Proyecto",
+        run: () => void importCnv(),
+      },
+      {
+        id: "edit.undo",
+        label: canUndo ? "Deshacer último cambio" : "Deshacer (sin cambios)",
+        group: "Edición",
+        shortcut: "⌘Z",
+        run: undoScript,
+      },
+      {
+        id: "edit.redo",
+        label: canRedo ? "Rehacer cambio" : "Rehacer (sin cambios)",
+        group: "Edición",
+        shortcut: "⇧⌘Z",
+        run: redoScript,
+      },
+      {
+        id: "video.waveform",
+        label: "Mostrar / ocultar waveform",
+        group: "Vídeo",
+        shortcut: "W",
+        run: () => window.dispatchEvent(new Event("pauta:toggle-waveform")),
+      },
+      {
+        id: "edit.find",
+        label: "Buscar y reemplazar…",
+        group: "Edición",
+        shortcut: "⌘F",
+        run: () => window.dispatchEvent(new Event("pauta:find")),
+      },
+      {
+        id: "project.backups",
+        label: "Recuperar texto auto-guardado…",
+        group: "Proyecto",
+        shortcut: "⌘R",
+        run: () => setBackupOpen(true),
+      },
+      {
+        id: "project.exportLegacy",
+        label: "Exportar proyecto MR2 clásico…",
+        group: "Proyecto",
+        run: () => void exportLegacy(),
+      },
+      {
+        id: "tools.pautado",
+        label: "Pautado automático adaptativo…",
+        group: "Comandos especiales",
+        run: () => setPautadoMode("adaptive"),
+      },
+      {
+        id: "tools.exportPdf",
+        label: "Exportar PDF de atril…",
+        group: "Exportar",
+        run: () => void runExport("pdf"),
+      },
+      {
+        id: "tools.exportXlsx",
+        label: "Exportar libro Excel…",
+        group: "Exportar",
+        run: () => void runExport("xlsx"),
+      },
+      {
+        id: "tools.exportSrt",
+        label: "Exportar subtítulos SRT…",
+        group: "Exportar",
+        run: () => void runExport("srt"),
+      },
+      {
+        id: "project.close",
+        label: "Cerrar proyecto",
+        group: "Proyecto",
+        run: requestCloseProject,
+      },
+      {
+        id: "project.info",
+        label: "Información del proyecto",
+        group: "Proyecto",
+        shortcut: "⌘U",
+        run: projectInfo,
+      },
+      {
+        id: "appearance.theme",
+        label: "Cambiar tema oscuro / claro",
+        group: "Apariencia",
+        shortcut: "T",
+        run: toggleTheme,
+      },
+      {
+        id: "help.shortcuts",
+        label: "Ver atajos de teclado",
+        group: "Ayuda",
+        shortcut: "?",
+        run: () =>
+          notify("⌘⇧M vista clásica/estudio · ⌘⇧B menú lateral · 0 take · F1–F12 macros · F2 modo TC · F11 ir a TC · 7/9/8 loop · ⌘K paleta"),
+      },
+    ];
+  }, [layout, notify, refresh, save, sidebarVisible, newProject, loadDemo, closeProject, saveAs, projectInfo, openProjectFile, saveProject, loadScript, requestCloseProject, openMr2x, saveMr2x, runExport, exportLegacy, snapshot.takes, snapshot.characters, selectTake, canUndo, canRedo, undoScript, redoScript]);
+
+  const missing = snapshot.counters.missingTc;
+  const withoutActor = snapshot.graph.rows.filter((row) => !row.actor.trim()).length;
+  const options = { fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame };
+  const titleTc = formatTimecode(parseTimecode(activeTake?.tc, options), options);
+  const showWelcome = !hasProject && !hasMedia;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <TitleBar
+        project={snapshot.title}
+        tc={titleTc}
+        fps={Number.parseFloat(snapshot.fps) || 25}
+        dropFrame={snapshot.dropFrame}
+        saveState={saveState}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onSave={saveProject}
+        syncOk={missing === 0}
+        layout={layout}
+        onToggleLayout={toggleLayout}
+        sidebarVisible={sidebarVisible}
+        onToggleSidebar={toggleSidebar}
+        followCursor={followCursor}
+        autoScroll={autoScroll}
+        onToggleFollowCursor={() => {
+          setFollowCursor(!followCursor);
+          notify(
+            followCursor
+              ? "Seguir cursor en vídeo desactivado"
+              : "Seguir cursor en vídeo · clic en el guion salta al frame",
+          );
+        }}
+        onToggleAutoScroll={() => {
+          setAutoScroll(!autoScroll);
+          notify(
+            autoScroll
+              ? "Auto-scroll del guion desactivado"
+              : "Auto-scroll del guion · la vista sigue al take activo",
+          );
+        }}
+        compact={layout === "clasica"}
+      />
+
+      <AppMenu
+        layout={layout}
+        sidebarVisible={sidebarVisible}
+        onNewProject={newProject}
+        onOpenProject={openProjectFile}
+        onOpenMr2x={() => void openMr2x()}
+        onLoadScript={loadScript}
+        onLoadDemo={loadDemo}
+        onSaveProject={saveProject}
+        onSaveAs={saveAs}
+        onSaveMr2x={() => void saveMr2x()}
+        onImportSrt={() => void importSrt()}
+        onImportDocx={() => void importDocx()}
+        onImportCnv={() => void importCnv()}
+        onBackups={() => setBackupOpen(true)}
+        onPautado={() => setPautadoMode("adaptive")}
+        onPautadoCharacter={() => setPautadoMode("character")}
+        onTextTool={(action) => void runTextTool(action)}
+        onExport={(format) => void runExport(format)}
+        onExportLegacy={() => void exportLegacy()}
+        onUndo={undoScript}
+        onRedo={redoScript}
+        onFind={() => window.dispatchEvent(new Event("pauta:find"))}
+        onToggleWaveform={() => window.dispatchEvent(new Event("pauta:toggle-waveform"))}
+        onCloseProject={requestCloseProject}
+        onProjectInfo={projectInfo}
+        onQuit={requestQuit}
+        onNavigate={changeView}
+        onToggleLayout={toggleLayout}
+        onToggleSidebar={toggleSidebar}
+        onMacro={dispatchMacro}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onNotify={notify}
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".PTA,.pta,.txt,.mr2,.srt,.rtf,text/plain"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          const lower = file.name.toLowerCase();
+          if (fileModeRef.current === "project" || lower.endsWith(".pta")) {
+            void file.text().then((content) => {
+              importProject(content, null);
+              setView("editor");
+            });
+          } else if (lower.endsWith(".mr2") || lower.endsWith(".rtf")) {
+            notify("La carga de MR2/RTF está disponible en la app de escritorio");
+          } else {
+            void file.text().then((text) => {
+              openProject(text, file.name);
+              setView("editor");
+            });
+          }
+          event.target.value = "";
+        }}
+      />
+
+      <div className="flex min-h-0 flex-1">
+        {!showWelcome && sidebarVisible && layout === "estudio" ? (
+          <Sidebar
+            view={view}
+            theme={theme}
+            onChange={changeView}
+            onToggleTheme={toggleTheme}
+            badges={{
+              editor: missing,
+              graph: withoutActor,
+              convocatorias: agendaPlan.conflicts.length,
+            }}
+          />
+        ) : null}
+        <main className="flex min-w-0 flex-1 flex-col">
+          {showWelcome ? (
+            <WelcomeScreen
+              onNewProject={newProject}
+              onLoadScript={loadScript}
+              onOpenProject={openProjectFile}
+              onLoadVideo={(file) => {
+                void openVideoFile(file);
+                setView("editor");
+              }}
+              onOpenVlc={() => {
+                void openVlc();
+                setView("editor");
+              }}
+              onLoadDemo={loadDemo}
+              vlcAvailable={isTauri}
+            />
+          ) : null}
+          {!showWelcome && view === "editor" ? (
+            <EditorView layout={layout} onToggleLayout={toggleLayout} onNavigate={changeView} />
+          ) : null}
+          {!showWelcome && view === "graph" ? <GraphView layout={layout} /> : null}
+          {!showWelcome && view === "estadillo" ? <EstadilloView /> : null}
+          {!showWelcome && view === "convocatorias" ? (
+            <ConvocatoriasView onOpenDubCard={() => changeView("dubcard")} />
+          ) : null}
+          {!showWelcome && view === "dubcard" ? <DubCardView /> : null}
+          {!showWelcome && view === "settings" ? (
+            <SettingsView theme={theme} onToggleTheme={toggleTheme} />
+          ) : null}
+        </main>
+      </div>
+
+      {!showWelcome && layout === "estudio" ? (
+        <StatusBar
+          counters={snapshot.counters}
+          selection={activeTake ? `Take ${activeTake.key}` : undefined}
+          message={message}
+        />
+      ) : null}
+
+      <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
+
+      <BackupDialog open={backupOpen} onClose={() => setBackupOpen(false)} />
+      <ImportPreviewDialog
+        preview={importPreview}
+        onClose={() => setImportPreview(null)}
+        onApply={applyImport}
+      />
+
+      <PautadoDialog
+        open={pautadoMode !== null}
+        initialMode={pautadoMode ?? "adaptive"}
+        onClose={() => setPautadoMode(null)}
+      />
+
+      {pendingAction ? (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 px-4 backdrop-blur-[6px]">
+          <div role="dialog" aria-modal="true" aria-label="Guardar cambios" className="w-full max-w-[430px] rounded-xl border border-line-strong bg-surface-2 p-5 shadow-dialog">
+            <div className="pt-label">Proyecto sin guardar</div>
+            <h2 className="mt-1 text-[16px] font-semibold text-ink">
+              {pendingAction === "quit" ? "¿Guardar antes de salir?" : "¿Guardar antes de cerrar el proyecto?"}
+            </h2>
+            <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
+              Hay cambios sin guardar en <span className="font-medium text-ink-2">{snapshot.title}</span>.
+              Elige guardar el proyecto `.PTA`, descartar los cambios o cancelar.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" className="pt-button h-8 px-3" onClick={() => setPendingAction(null)}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="pt-button h-8 px-3 text-danger"
+                onClick={() => executePendingAction()}
+              >
+                No guardar
+              </button>
+              <button type="button" className="pt-button-primary h-8 px-4" onClick={() => void saveBeforeClosing()}>
+                Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {saveState === "saving" ? (
+        <div className="pointer-events-none fixed bottom-10 right-4 rounded-md border border-line bg-surface-2 px-3 py-2 text-[10px] text-ink-2 shadow-panel">
+          Guardando proyecto…
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <>
+      <StudioProvider>
+        <PlayerProvider>
+          <StudioApp />
+        </PlayerProvider>
+      </StudioProvider>
+      <SplashScreen />
+    </>
+  );
+}

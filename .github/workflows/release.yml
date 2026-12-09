@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos
+            bundles: dmg
+          - os: macos-13
+            target: x86_64-apple-darwin
+            platform: macos
+            bundles: dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+            bundles: nsis,msi
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install VLC and bundle libVLC (macOS)
+        if: matrix.platform == 'macos'
+        run: |
+          brew install --cask vlc
+          bash scripts/bundle_vlc_macos.sh
+
+      - name: Install VLC and bundle libVLC (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          choco install vlc --no-progress -y
+          $src = "C:\Program Files\VideoLAN\VLC"
+          $dst = "src-tauri\resources\vlc"
+          New-Item -ItemType Directory -Force -Path "$dst\lib" | Out-Null
+          Copy-Item "$src\libvlc.dll" "$dst\lib\libvlc.dll" -Force
+          Copy-Item "$src\libvlccore.dll" "$dst\lib\libvlccore.dll" -Force
+          Copy-Item -Recurse "$src\plugins" "$dst\plugins" -Force
+
+      - name: Install frontend dependencies
+        run: npm --prefix ui ci
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "PAU◉TA v__VERSION__"
+          releaseBody: "Instaladores autocontenidos de PAU◉TA con libVLC incluido."
+          releaseDraft: true
+          prerelease: false
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}

@@ -1,0 +1,143 @@
+/* Tokens de PAU◉TA Studio — ver SPEC.md §12.3 */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --pt-canvas: #0a0c0f;
+  --pt-surface-1: #111419;
+  --pt-surface-2: #171c23;
+  --pt-surface-3: #1f2630;
+  --pt-surface-4: #28313d;
+  --pt-border: #2c3542;
+  --pt-border-strong: #3b4655;
+
+  --pt-canvas-rgb: 10 12 15;
+  --pt-surface-1-rgb: 17 20 25;
+  --pt-surface-2-rgb: 23 28 35;
+  --pt-surface-3-rgb: 31 38 48;
+  --pt-surface-4-rgb: 40 49 61;
+  --pt-border-rgb: 44 53 66;
+  --pt-border-strong-rgb: 59 70 85;
+
+  --pt-text: #f4f6f8;
+  --pt-text-2: #aab4c0;
+  --pt-text-3: #71808f;
+
+  --pt-text-rgb: 244 246 248;
+  --pt-text-2-rgb: 170 180 192;
+  --pt-text-3-rgb: 113 128 143;
+
+  --pt-accent: #d9b56b;
+  --pt-accent-hover: #e8c987;
+  --pt-accent-ink: #17120a;
+
+  --pt-accent-rgb: 217 181 107;
+  --pt-accent-hover-rgb: 232 201 135;
+
+  --pt-brand: #0a84ff;
+  --pt-brand-strong: #0070e0;
+  --pt-brand-ink: #ffffff;
+
+  --pt-brand-rgb: 10 132 255;
+  --pt-brand-strong-rgb: 0 112 224;
+
+  --pt-success: #52c08a;
+  --pt-warning: #e2a24c;
+  --pt-danger: #e5675d;
+  --pt-info: #5ca8e8;
+
+  --pt-success-rgb: 82 192 138;
+  --pt-warning-rgb: 226 162 76;
+  --pt-danger-rgb: 229 103 93;
+  --pt-info-rgb: 92 168 232;
+
+  --pt-take: #7e9cf7;
+  --pt-revision: #b98cf2;
+  --pt-record: #e5484d;
+  --pt-focus: #f0cb83;
+
+  --pt-take-rgb: 126 156 247;
+  --pt-revision-rgb: 185 140 242;
+  --pt-record-rgb: 229 72 77;
+  --pt-focus-rgb: 240 203 131;
+
+  --pt-shadow-panel: 0 8px 24px rgb(0 0 0 / 32%);
+  --pt-shadow-dialog: 0 24px 64px rgb(0 0 0 / 48%);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --pt-canvas: #f3f0e9;
+  --pt-surface-1: #fbf9f3;
+  --pt-surface-2: #ffffff;
+  --pt-surface-3: #ede8de;
+  --pt-surface-4: #e2dccf;
+  --pt-border: #d8d1c4;
+  --pt-border-strong: #bfb5a3;
+
+  --pt-canvas-rgb: 243 240 233;
+  --pt-surface-1-rgb: 251 249 243;
+  --pt-surface-2-rgb: 255 255 255;
+  --pt-surface-3-rgb: 237 232 222;
+  --pt-surface-4-rgb: 226 220 207;
+  --pt-border-rgb: 216 209 196;
+  --pt-border-strong-rgb: 191 181 163;
+
+  --pt-text: #1a1c20;
+  --pt-text-2: #5e6672;
+  --pt-text-3: #7c8490;
+
+  --pt-text-rgb: 26 28 32;
+  --pt-text-2-rgb: 94 102 114;
+  --pt-text-3-rgb: 124 132 144;
+
+  --pt-accent: #8c6b24;
+  --pt-accent-hover: #6f5317;
+  --pt-accent-ink: #fffdf6;
+
+  --pt-accent-rgb: 140 107 36;
+  --pt-accent-hover-rgb: 111 83 23;
+
+  --pt-brand: #0071e3;
+  --pt-brand-strong: #005bb5;
+  --pt-brand-ink: #ffffff;
+
+  --pt-brand-rgb: 0 113 227;
+  --pt-brand-strong-rgb: 0 91 181;
+
+  --pt-success: #1f7a54;
+  --pt-warning: #9a6414;
+  --pt-danger: #b23a32;
+  --pt-info: #23669e;
+
+  --pt-success-rgb: 31 122 84;
+  --pt-warning-rgb: 154 100 20;
+  --pt-danger-rgb: 178 58 50;
+  --pt-info-rgb: 35 102 158;
+
+  --pt-take: #3e7bd6;
+  --pt-revision: #7b4fb5;
+  --pt-record: #b23a32;
+  --pt-focus: #8c6b24;
+
+  --pt-take-rgb: 62 123 214;
+  --pt-revision-rgb: 123 79 181;
+  --pt-record-rgb: 178 58 50;
+  --pt-focus-rgb: 140 107 36;
+
+  --pt-shadow-panel: 0 8px 24px rgb(44 40 32 / 12%);
+  --pt-shadow-dialog: 0 24px 64px rgb(44 40 32 / 18%);
+}
+
+/* Paleta fija de personajes: no depende del tema. */
+:root {
+  --pt-character-1: #3fae6a;
+  --pt-character-2: #d9534f;
+  --pt-character-3: #3e7bd6;
+  --pt-character-4: #d9a521;
+  --pt-character-5: #2fa8b8;
+  --pt-character-6: #b052c0;
+  --pt-character-7: #d97a2b;
+  --pt-character-8: #6c5ce7;
+}

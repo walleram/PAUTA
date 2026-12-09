@@ -1,0 +1,83 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PAU◉TA",
+  "version": "0.1.0",
+  "identifier": "com.pauta.studio",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "PAU◉TA Studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 640,
+        "resizable": true,
+        "fullscreen": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "backgroundColor": "#121214"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": {
+      "resources/vlc/": "vlc/"
+    },
+    "icon": [
+      "icons/PAUOTA_AppIcon.icns",
+      "icons/PAUOTA_AppIcon.ico",
+      "icons/icon_16x16.png",
+      "icons/icon_32x32.png",
+      "icons/icon_64x64.png",
+      "icons/icon_128x128.png",
+      "icons/icon_256x256.png",
+      "icons/icon_512x512.png",
+      "icons/icon_1024x1024.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["pta"],
+        "name": "Proyecto PAU◉TA",
+        "description": "Proyecto de pautado y doblaje PAU◉TA",
+        "role": "Editor",
+        "mimeType": "application/x-pauta-project"
+      },
+      {
+        "ext": ["mr2x"],
+        "name": "Proyecto PAU◉TA",
+        "description": "Proyecto de pautado y doblaje PAU◉TA",
+        "role": "Editor",
+        "mimeType": "application/x-pauta-project"
+      },
+      {
+        "ext": ["mr2"],
+        "name": "Proyecto MR2 (legacy)",
+        "description": "Proyecto MR2-Dubbing (importación)",
+        "role": "Viewer",
+        "mimeType": "application/x-mr2-project"
+      }
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["Spanish", "English"],
+        "displayLanguageSelector": true
+      }
+    }
+  }
+}

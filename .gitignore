@@ -1,0 +1,25 @@
+# Archivos originales de referencia (no compilar ni subir)
+MR2-DUBBING/
+_referencia_original/
+PAUTA Studio Assets/
+
+# Rust & Tauri
+# en la app de escritorio
+target/
+src-tauri/target/
+node_modules/
+dist/
+.DS_Store
+._*
+**/._*
+
+# Artefactos de empaquetado local (no versionar binarios)
+packaging/*.dmg
+packaging/*.msi
+packaging/*.exe
+
+# Runtime empaquetado de libVLC (generado por scripts/bundle_vlc_macos.sh)
+src-tauri/resources/
+
+# Enlace local de caché de compilación
+/target

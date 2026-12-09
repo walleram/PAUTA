@@ -1,0 +1,324 @@
+import { addSecondsToTimecode, parseTimecode } from "./timecode";
+
+export type TakeMode = "SOLO TC" | "REPLACE TC" | "OFF";
+export type ShortTcMode = "seconds" | "minutes";
+
+export interface MacroContext {
+  text: string;
+  selectionStart: number;
+  selectionEnd: number;
+  currentTc: string;
+  fps: string;
+  dropFrame: boolean;
+  nextTake: number;
+  lastCharacter: string;
+  mode: TakeMode;
+  /** La tecla `.` inserta `(SS)` o `(MM:SS)` según el botón AÑADIR minuto. */
+  shortTcMode: ShortTcMode;
+  insertMacros: Array<{ id: string; text: string; appendTab: boolean }>;
+}
+
+export type MacroAction =
+  | { type: "seek"; tc: string }
+  | { type: "clipboard"; text: string }
+  | { type: "mode"; mode: TakeMode };
+
+export interface MacroResult {
+  text: string;
+  selectionStart: number;
+  selectionEnd: number;
+  message: string;
+  action?: MacroAction;
+  mode?: TakeMode;
+}
+
+function replaceRange(text: string, start: number, end: number, value: string): {
+  text: string;
+  caret: number;
+} {
+  const next = `${text.slice(0, start)}${value}${text.slice(end)}`;
+  return { text: next, caret: start + value.length };
+}
+
+function insertTakeBlock(context: MacroContext, sequence: boolean): MacroResult {
+  const { text, selectionStart, selectionEnd } = context;
+  const block = `\nTAKE #${context.nextTake}\n${context.currentTc}\n${
+    context.lastCharacter ? `*${context.lastCharacter}*\t` : ""
+  }${sequence ? "--[CA-SE]--\n" : ""}`;
+  const result = replaceRange(text, selectionStart, selectionEnd, block);
+  return {
+    text: result.text,
+    selectionStart: result.caret,
+    selectionEnd: result.caret,
+    message: sequence ? "Take insertado con cambio de secuencia" : "Take insertado",
+  };
+}
+
+function nextCharacterOffset(text: string, from: number): number {
+  const match = /\n\*/.exec(text.slice(from));
+  return match ? from + match.index + 1 : text.length;
+}
+
+function tcNearCursor(text: string, start: number, end: number): string | undefined {
+  const lineStart = text.lastIndexOf("\n", start) + 1;
+  const lineEnd = text.indexOf("\n", end);
+  const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+  const match = /\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?/.exec(line);
+  return match?.[0];
+}
+
+/**
+ * Reemplaza el TC seleccionado o el más cercano al cursor, tal como hace el
+ * modo REPLACE TC del botón 0 de MR2. Si no hay TC, devuelve `null`.
+ */
+function replaceNearestTimecode(
+  text: string,
+  start: number,
+  end: number,
+  value: string,
+): { text: string; caret: number } | null {
+  const selected = text.slice(start, end).trim();
+  if (/^\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?$/.test(selected)) {
+    return replaceRange(text, start, end, value);
+  }
+  const lineStart = text.lastIndexOf("\n", start) + 1;
+  let lineEnd = text.indexOf("\n", start);
+  if (lineEnd === -1) lineEnd = text.length;
+  const line = text.slice(lineStart, lineEnd);
+  const pattern = /\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?/g;
+  let match: RegExpExecArray | null;
+  let target: { start: number; end: number } | null = null;
+  while ((match = pattern.exec(line)) !== null) {
+    const tcStart = lineStart + match.index;
+    const tcEnd = tcStart + match[0].length;
+    if (tcEnd >= start) {
+      target = { start: tcStart, end: tcEnd };
+      break;
+    }
+    target = { start: tcStart, end: tcEnd };
+  }
+  return target ? replaceRange(text, target.start, target.end, value) : null;
+}
+
+/** Formatea el TC corto de ajuste: `(SS)` o `(MM:SS)`, sin horas. */
+function shortAdjustTimecode(value: string, mode: ShortTcMode, options: { fps: number; dropFrame: boolean }): string {
+  const frames = parseTimecode(value, options);
+  const totalSeconds = Math.floor(frames / Math.max(1, options.fps));
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60);
+  if (mode === "seconds") return `(${String(seconds).padStart(2, "0")})`;
+  return `(${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")})`;
+}
+
+export function runMacro(id: string, context: MacroContext): MacroResult {
+  const options = { fps: Number.parseFloat(context.fps) || 25, dropFrame: context.dropFrame };
+  const selected = context.text.slice(context.selectionStart, context.selectionEnd);
+
+  if (id.startsWith("ctrl-")) {
+    const macro = context.insertMacros.find((item) => item.id === id);
+    if (!macro) {
+      return { ...context, message: "Macro no configurada" };
+    }
+    const value = macro.appendTab ? `${macro.text}\t` : macro.text;
+    const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
+    return {
+      text: result.text,
+      selectionStart: result.caret,
+      selectionEnd: result.caret,
+      message: `Macro insertada: ${macro.text || "texto vacío"}`,
+    };
+  }
+
+  switch (id) {
+    case "F1": {
+      const start = context.selectionStart;
+      const end = nextCharacterOffset(context.text, Math.max(context.selectionEnd, start));
+      const value = `/(${context.currentTc})`;
+      const result = replaceRange(context.text, start, end, value);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: `Sustituido hasta el siguiente personaje por ${value}`,
+      };
+    }
+    case "F2": {
+      const next: TakeMode =
+        context.mode === "SOLO TC" ? "REPLACE TC" : context.mode === "REPLACE TC" ? "OFF" : "SOLO TC";
+      return {
+        text: context.text,
+        selectionStart: context.selectionStart,
+        selectionEnd: context.selectionEnd,
+        message: `Modo ${next}`,
+        mode: next,
+        action: { type: "mode", mode: next },
+      };
+    }
+    case "F3": {
+      const out = addSecondsToTimecode(context.currentTc, 2, options);
+      const value = `\t${context.currentTc} / ${out} / `;
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: `Subtítulo: ${context.currentTc} / ${out}`,
+      };
+    }
+    case "F4":
+      return insertTakeBlock(context, true);
+    case "F5": {
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, "(ON) ");
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: "Marca (ON) insertada",
+      };
+    }
+    case "F6": {
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, "(OFF) ");
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: "Marca (OFF) insertada",
+      };
+    }
+    case "F7": {
+      const value = `*${context.lastCharacter || "PERSONAJE"}*\t`;
+      return {
+        text: context.text,
+        selectionStart: context.selectionStart,
+        selectionEnd: context.selectionEnd,
+        message: "Personaje copiado al portapapeles",
+        action: { type: "clipboard", text: value },
+      };
+    }
+    case "F8":
+      return insertTakeBlock(context, false);
+    case "F9": {
+      const value = selected.trim() ? `*${selected.replace(/\*/g, "").trim()}*` : "**";
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
+      const caret = result.caret - (value.endsWith("*") ? 1 : 0);
+      return {
+        text: result.text,
+        selectionStart: caret,
+        selectionEnd: caret,
+        message: "Asteriscos reparados",
+      };
+    }
+    case "F10":
+      return insertTakeBlock(context, false);
+    case "F11": {
+      const tc = tcNearCursor(context.text, context.selectionStart, context.selectionEnd);
+      return {
+        text: context.text,
+        selectionStart: context.selectionStart,
+        selectionEnd: context.selectionEnd,
+        message: tc ? `Vídeo al TC ${tc}` : `Vídeo al TC ${context.currentTc}`,
+        action: { type: "seek", tc: tc ?? context.currentTc },
+      };
+    }
+    case "F12": {
+      const value = "\n--[CA-SE]--\n";
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: "Cambio de secuencia insertado",
+      };
+    }
+    case "insert-take": {
+      const block = `\nTAKE #${context.nextTake}\n${context.currentTc}\n`;
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, block);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: `Take #${context.nextTake} insertado`,
+      };
+    }
+    case "0":
+    case "numpad-0": {
+      if (context.mode === "SOLO TC") {
+        const result = replaceRange(
+          context.text,
+          context.selectionStart,
+          context.selectionEnd,
+          context.currentTc,
+        );
+        return {
+          text: result.text,
+          selectionStart: result.caret,
+          selectionEnd: result.caret,
+          message: `TC insertado sin cortar take · ${context.currentTc}`,
+        };
+      }
+      if (context.mode === "REPLACE TC") {
+        const replaced = replaceNearestTimecode(
+          context.text,
+          context.selectionStart,
+          context.selectionEnd,
+          context.currentTc,
+        );
+        if (replaced) {
+          return {
+            text: replaced.text,
+            selectionStart: replaced.caret,
+            selectionEnd: replaced.caret,
+            message: `TC reemplazado por ${context.currentTc}`,
+          };
+        }
+      }
+      const block = `\nTAKE #${context.nextTake}\n${context.currentTc}\n`;
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, block);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message:
+          context.mode === "REPLACE TC"
+            ? "Sin TC cercano · take insertado"
+            : "Take insertado",
+      };
+    }
+    case "rollo": {
+      const rolls = context.text
+        .split("\n")
+        .filter((line) => /^\s*ROLLO\s*#?\s*\d+/i.test(line)).length;
+      const block = `\nROLLO #${rolls + 1}\nTAKE #${context.nextTake}\n${context.currentTc}\n${
+        context.lastCharacter ? `*${context.lastCharacter}*\t` : ""
+      }`;
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, block);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: `Rollo #${rolls + 1} insertado`,
+      };
+    }
+    case "numpad-decimal": {
+      const value = shortAdjustTimecode(context.currentTc, context.shortTcMode, options);
+      const result = replaceRange(context.text, context.selectionStart, context.selectionEnd, value);
+      return {
+        text: result.text,
+        selectionStart: result.caret,
+        selectionEnd: result.caret,
+        message: `TC corto ${value} · ${context.shortTcMode === "seconds" ? "solo segundos" : "minutos y segundos"}`,
+      };
+    }
+    default:
+      return {
+        text: context.text,
+        selectionStart: context.selectionStart,
+        selectionEnd: context.selectionEnd,
+        message: "Acción sin macro asignada",
+      };
+  }
+}
+
+export function gotoFrame(tc: string, fps: string, dropFrame: boolean): number {
+  return parseTimecode(tc, { fps: Number.parseFloat(fps) || 25, dropFrame });
+}

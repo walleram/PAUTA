@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+  <text x="80" y="190" font-family="Inter, Arial, Helvetica, sans-serif" font-size="120" font-weight="700" letter-spacing="-3" fill="#F4F6F8">PAU</text>
+  <g transform="translate(520 145)">
+    <line x1="0" y1="-42" x2="0" y2="-31" stroke="#0A84FF" stroke-width="5" stroke-linecap="round"/>
+    <line x1="0" y1="31" x2="0" y2="42" stroke="#0A84FF" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="31" fill="none" stroke="#0A84FF" stroke-width="6.82"/>
+    <circle cx="0" cy="0" r="12.4" fill="#0A84FF"/>
+  </g>
+  <text x="590" y="190" font-family="Inter, Arial, Helvetica, sans-serif" font-size="120" font-weight="700" letter-spacing="-3" fill="#F4F6F8">TA</text>
+  <text x="360" y="260" font-family="Inter, Arial, Helvetica, sans-serif" font-size="36" font-weight="600" letter-spacing="10" fill="#71808F">STUDIO</text>
+</svg>
