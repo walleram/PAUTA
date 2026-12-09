@@ -214,14 +214,14 @@ export function AppMenu({
       label: "Ajuste",
       items: [
         { label: "Preferencias…", shortcut: "⌘6", action: () => onNavigate("settings") },
-        { label: "Mostrar / ocultar menú lateral", shortcut: "⌘⇧B", action: onToggleSidebar },
+        { label: "Plegar / expandir barra lateral", shortcut: "⌘⇧B", action: onToggleSidebar },
         {
           label: layout === "clasica" ? "Cambiar a vista Estudio" : "Cambiar a vista Clásica MR2",
           shortcut: "⌘⇧M",
           action: onToggleLayout,
         },
         { label: "", separator: true },
-        { label: sidebarVisible ? "Menú lateral visible" : "Menú lateral oculto", action: onToggleSidebar },
+        { label: sidebarVisible ? "Barra lateral expandida" : "Barra lateral plegada (iconos)", action: onToggleSidebar },
       ],
     },
     {
@@ -296,17 +296,15 @@ export function AppMenu({
         );
       })}
       <span className="ml-auto flex items-center gap-2">
-        {layout === "clasica" ? null : (
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            title={`${sidebarVisible ? "Ocultar" : "Mostrar"} menú lateral (⌘⇧B)`}
-            className="flex items-center gap-1.5 rounded px-2 py-1 text-[10px] text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
-          >
-            <Icon name="panel" size={12} />
-            {sidebarVisible ? "Ocultar menú" : "Mostrar menú"}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          title={`${sidebarVisible ? "Plegar" : "Expandir"} barra lateral (⌘⇧B)`}
+          className="flex items-center gap-1.5 rounded px-2 py-1 text-[10px] text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
+        >
+          <Icon name="panel" size={12} />
+          {sidebarVisible ? "Plegar menú" : "Expandir menú"}
+        </button>
         <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink-3">
           {layout === "clasica" ? "MR2 Clásica" : "Studio"}
         </span>

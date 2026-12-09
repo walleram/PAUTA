@@ -14,7 +14,17 @@ function nominalFps(fps: number): number {
   return Math.round(fps);
 }
 
-export function parseTimecode(value: string | undefined, options: TimecodeOptions): number {
+/** Fotogramas reales por segundo (23.976, 29.97… se usan sin redondear). */
+export function realFps(fps: number): number {
+  return Number.isFinite(fps) && fps > 0 ? fps : 25;
+}
+
+/**
+ * Conversión única TC → frames. La usan el editor y el reproductor VLC.
+ * El TC se interpreta con el framerate nominal (24/25/30) y, si procede, se
+ * descuentan los frames de drop-frame.
+ */
+export function timecodeToFrames(value: string | undefined, options: TimecodeOptions): number {
   if (!value) return 0;
   const parts = value.replace(";", ":").split(":");
   if (parts.length < 3) return 0;
@@ -33,7 +43,11 @@ export function parseTimecode(value: string | undefined, options: TimecodeOption
   return Math.max(0, total);
 }
 
-export function formatTimecode(totalFrames: number, options: TimecodeOptions): string {
+/**
+ * Conversión única frames → TC. Inversa exacta de `timecodeToFrames` con el
+ * mismo framerate y modo drop-frame.
+ */
+export function framesToTimecode(totalFrames: number, options: TimecodeOptions): string {
   const nominal = nominalFps(options.fps);
   let frames = Math.max(0, Math.round(totalFrames));
   if (options.dropFrame && options.fps > 29) {
@@ -53,16 +67,36 @@ export function formatTimecode(totalFrames: number, options: TimecodeOptions): s
   const minutes = Math.floor(totalSeconds / 60) % 60;
   const hours = Math.floor(totalSeconds / 3600) % 24;
   return [hours, minutes, seconds, frame]
-    .map((item, index) => String(item).padStart(index === 0 ? 2 : 2, "0"))
+    .map((item) => String(item).padStart(2, "0"))
     .join(":");
 }
 
+/** Alias histórico del editor. */
+export function parseTimecode(value: string | undefined, options: TimecodeOptions): number {
+  return timecodeToFrames(value, options);
+}
+
+/** Alias histórico del editor. */
+export function formatTimecode(totalFrames: number, options: TimecodeOptions): string {
+  return framesToTimecode(totalFrames, options);
+}
+
+/** Convierte frames a segundos reales de reproducción. */
+export function framesToSeconds(frames: number, options: TimecodeOptions): number {
+  return frames / realFps(options.fps);
+}
+
+/** Convierte segundos reales de reproducción a frames. */
+export function secondsToFrames(seconds: number, options: TimecodeOptions): number {
+  return Math.max(0, Math.round(seconds * realFps(options.fps)));
+}
+
 export function timecodeToSeconds(value: string | undefined, options: TimecodeOptions): number {
-  return parseTimecode(value, options) / Math.max(1, options.fps);
+  return framesToSeconds(timecodeToFrames(value, options), options);
 }
 
 export function secondsToTimecode(seconds: number, options: TimecodeOptions): string {
-  return formatTimecode(seconds * Math.max(1, options.fps), options);
+  return framesToTimecode(secondsToFrames(seconds, options), options);
 }
 
 export function addSecondsToTimecode(
@@ -70,7 +104,10 @@ export function addSecondsToTimecode(
   seconds: number,
   options: TimecodeOptions,
 ): string {
-  return formatTimecode(parseTimecode(value, options) + seconds * nominalFps(options.fps), options);
+  return framesToTimecode(
+    timecodeToFrames(value, options) + secondsToFrames(seconds, options),
+    options,
+  );
 }
 
 export function shortTimecode(value: string | undefined, options: TimecodeOptions): string {

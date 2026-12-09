@@ -76,6 +76,7 @@ export function VideoPanel({
     duration,
     currentTime,
     currentTimecode: currentTc,
+    currentFrame,
     firstSeconds,
     playing,
     muted,
@@ -943,7 +944,7 @@ export function VideoPanel({
               onClick={() => setAutoScroll(!autoScroll)}
               title="El guion sigue al vídeo y resalta el take activo"
             >
-              Auto-scroll
+              Auto-seguir TC
             </button>
             <button
               type="button"
@@ -1149,6 +1150,10 @@ export function VideoPanel({
             <div className="flex justify-between border-b border-line/70 py-1">
               <span className="text-ink-3">TC take</span>
               <span className="font-mono text-ink-2">{activeTake?.tc || "sin TC"}</span>
+            </div>
+            <div className="flex justify-between border-b border-line/70 py-1">
+              <span className="text-ink-3">Frame actual</span>
+              <span className="font-mono text-ink-2">{currentFrame.toLocaleString("es-ES")}</span>
             </div>
             <div className="flex justify-between border-b border-line/70 py-1">
               <span className="text-ink-3">Duración</span>

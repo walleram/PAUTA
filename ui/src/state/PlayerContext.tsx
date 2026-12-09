@@ -23,7 +23,13 @@ import {
   type AudioTrackDto,
   type MediaStateDto,
 } from "../lib/ipc";
-import { fpsValue, secondsToTimecode, timecodeToSeconds } from "../lib/timecode";
+import {
+  framesToSeconds,
+  framesToTimecode,
+  fpsValue,
+  secondsToFrames,
+  timecodeToFrames,
+} from "../lib/timecode";
 import { useStudio } from "./StudioContext";
 
 async function computePeaks(file: File, bars = 220): Promise<number[] | null> {
@@ -66,6 +72,10 @@ export interface PlayerContextValue {
   duration: number;
   currentTime: number;
   currentTimecode: string;
+  /** Frame absoluto de película: offset de inicio + posición actual. */
+  currentFrame: number;
+  /** Frame del TC del primer take (offset de inicio de película). */
+  startFrame: number;
   firstSeconds: number;
   playing: boolean;
   muted: boolean;
@@ -310,7 +320,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       });
     };
     tick();
-    const timer = window.setInterval(tick, 160);
+    const timer = window.setInterval(tick, 100);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -351,8 +361,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     (tc: string) => {
       const current = snapshotRef.current;
       const options = { fps: fpsValue(current.fps), dropFrame: current.dropFrame };
-      const start = timecodeToSeconds(current.takes[0]?.tc, options);
-      return seekSeconds(timecodeToSeconds(tc, options) - start);
+      const startFrame = timecodeToFrames(current.takes[0]?.tc, options);
+      const targetFrame = timecodeToFrames(tc, options);
+      return seekSeconds(framesToSeconds(targetFrame - startFrame, options));
     },
     [seekSeconds],
   );
@@ -390,13 +401,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     () => ({ fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame }),
     [snapshot.fps, snapshot.dropFrame],
   );
-  const firstSeconds = useMemo(
-    () => timecodeToSeconds(snapshot.takes[0]?.tc, tcOptions),
+  const startFrame = useMemo(
+    () => timecodeToFrames(snapshot.takes[0]?.tc, tcOptions),
     [snapshot.takes, tcOptions],
   );
+  const firstSeconds = useMemo(
+    () => framesToSeconds(startFrame, tcOptions),
+    [startFrame, tcOptions],
+  );
+  const currentFrame = useMemo(
+    () => startFrame + secondsToFrames(currentTime, tcOptions),
+    [currentTime, startFrame, tcOptions],
+  );
   const currentTimecode = useMemo(
-    () => secondsToTimecode(firstSeconds + currentTime, tcOptions),
-    [currentTime, firstSeconds, tcOptions],
+    () => framesToTimecode(currentFrame, tcOptions),
+    [currentFrame, tcOptions],
   );
 
   const value: PlayerContextValue = {
@@ -408,6 +427,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     duration,
     currentTime,
     currentTimecode,
+    currentFrame,
+    startFrame,
     firstSeconds,
     playing,
     muted,

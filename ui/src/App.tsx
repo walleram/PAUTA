@@ -68,7 +68,13 @@ function getInitialLayout(): LayoutMode {
 }
 
 function getInitialSidebarVisible(): boolean {
-  return localStorage.getItem("pauta.sidebarHidden") !== "true";
+  const stored = localStorage.getItem("pauta.sidebarExpanded");
+  if (stored === "true" || stored === "false") return stored === "true";
+  // Migración desde la versión que ocultaba la barra: si estaba oculta,
+  // arranca plegada (modo iconos), nunca desaparece.
+  const legacy = localStorage.getItem("pauta.sidebarHidden");
+  if (legacy !== null) return legacy !== "true";
+  return typeof window === "undefined" ? true : window.innerWidth >= 1180;
 }
 
 function StudioApp() {
@@ -140,7 +146,7 @@ function StudioApp() {
   }, [layout]);
 
   useEffect(() => {
-    localStorage.setItem("pauta.sidebarHidden", String(!sidebarVisible));
+    localStorage.setItem("pauta.sidebarExpanded", String(sidebarVisible));
   }, [sidebarVisible]);
 
   const toggleLayout = () => {
@@ -150,15 +156,13 @@ function StudioApp() {
   };
 
   const toggleSidebar = () => {
-    if (layout === "clasica") {
-      setLayout("estudio");
-      setSidebarVisible(true);
-      notify("Vista Estudio · menú lateral visible");
-      return;
-    }
     const next = !sidebarVisible;
     setSidebarVisible(next);
-    notify(next ? "Menú lateral oculto · más espacio para el vídeo" : "Menú lateral visible");
+    notify(
+      next
+        ? "Barra lateral expandida · navegación completa"
+        : "Barra lateral plegada · modo iconos, más espacio para vídeo y guion",
+    );
   };
 
   const saveProjectToDisk = async (forceDialog = false): Promise<boolean> => {
@@ -711,10 +715,12 @@ function StudioApp() {
       },
       {
         id: "view.sidebar.toggle",
-        label: sidebarVisible ? "Ocultar menú lateral" : "Mostrar menú lateral",
+        label: sidebarVisible ? "Plegar barra lateral" : "Expandir barra lateral",
         group: "Disposición",
         shortcut: "⌘⇧B",
-        hint: sidebarVisible ? "Gana espacio para el vídeo y el guion." : "Recupera la navegación entre vistas.",
+        hint: sidebarVisible
+          ? "Deja solo los iconos y gana espacio para el vídeo y el guion."
+          : "Recupera la navegación completa entre vistas.",
         run: toggleSidebar,
       },
       {
@@ -950,8 +956,8 @@ function StudioApp() {
           setAutoScroll(!autoScroll);
           notify(
             autoScroll
-              ? "Auto-scroll del guion desactivado"
-              : "Auto-scroll del guion · la vista sigue al take activo",
+              ? "Auto-seguir TC desactivado"
+              : "Auto-seguir TC activo · la vista sigue al take activo",
           );
         }}
         compact={layout === "clasica"}
@@ -1019,12 +1025,14 @@ function StudioApp() {
       />
 
       <div className="flex min-h-0 flex-1">
-        {!showWelcome && sidebarVisible && layout === "estudio" ? (
+        {!showWelcome ? (
           <Sidebar
             view={view}
             theme={theme}
+            collapsed={!sidebarVisible}
             onChange={changeView}
             onToggleTheme={toggleTheme}
+            onToggleCollapsed={toggleSidebar}
             badges={{
               editor: missing,
               graph: withoutActor,

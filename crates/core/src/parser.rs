@@ -623,7 +623,7 @@ pub fn parse_script(input: &str, options: &ParseOptions) -> Script {
             continue;
         }
 
-        if let Some(header) = parse_take_header(&raw) {
+        if let Some((header, inline_timecode)) = parse_take_header_with_timecode(&raw) {
             if let Some(previous) = current_take {
                 if let Some(take) = takes.get_mut(previous) {
                     take.end_line = index;
@@ -636,19 +636,34 @@ pub fn parse_script(input: &str, options: &ParseOptions) -> Script {
                     message: format!("el take #{} aparece más de una vez", header.key()),
                 });
             }
+            if let Some(timecode) = &inline_timecode {
+                let effective_drop = timecode.drop_frame || options.drop_frame;
+                if let Err(error) =
+                    timecode.to_timecode_with_drop(options.fps, Some(effective_drop))
+                {
+                    warnings.push(ScriptWarning {
+                        line: line_number,
+                        kind: WarningKind::InvalidTimecode,
+                        message: error.to_string(),
+                    });
+                }
+            }
+            let has_inline_timecode = inline_timecode.is_some();
             let take = Take {
                 number: header.number,
                 revision: header.revision.clone(),
                 header_line: index,
-                timecode_line: None,
-                timecode: None,
+                timecode_line: has_inline_timecode.then_some(index),
+                timecode: inline_timecode,
                 end_line: index + 1,
                 characters: Vec::new(),
                 roll: pending_roll.take(),
             };
             takes.push(take);
             current_take = Some(takes.len() - 1);
-            expect_timecode = true;
+            // Un TAKE con TC en la misma línea no espera otra línea de TC; el
+            // resto de variantes (TAKE 001, TAKE #1…) sí lo esperan.
+            expect_timecode = !has_inline_timecode;
             lines.push(ScriptLine {
                 raw,
                 terminator,
@@ -1277,7 +1292,79 @@ fn looks_like_timecode(raw: &str) -> bool {
             .all(|ch| ch.is_ascii_digit() || matches!(ch, ':' | ';'))
 }
 
-fn parse_take_header(raw: &str) -> Option<TakeHeader> {
+/// Reconoce una cabecera de take y, si viene en la misma línea, su timecode.
+///
+/// Variantes aceptadas (además de las clásicas `TAKE #1` / `TAKE #1A`):
+/// `TAKE 001`, `Take 1`, `TAKE 1 01:00:12`, `TAKE 1 - 01:00:12:00`,
+/// `TAKE 1 (01:00:12)` o `TAKE 1 TC 01:00:12`. El texto original de la línea
+/// nunca se modifica: el parser solo clasifica y extrae el TC.
+fn parse_take_header_with_timecode(raw: &str) -> Option<(TakeHeader, Option<RawTimecode>)> {
+    let trimmed = raw.trim();
+    if let Some((start, end, timecode)) = find_inline_timecode(trimmed) {
+        let tail = &trimmed[end..];
+        let tail_is_decorative = tail
+            .chars()
+            .all(|ch| ch.is_whitespace() || matches!(ch, '-' | ')' | ']' | ',' | '.'));
+        if tail_is_decorative {
+            let mut header_text = String::with_capacity(trimmed.len());
+            header_text.push_str(&trimmed[..start]);
+            let head = strip_trailing_tc_label(header_text.as_str());
+            if let Some(header) = parse_take_header_core(head) {
+                return Some((header, timecode));
+            }
+        }
+    }
+    parse_take_header_core(trimmed).map(|header| (header, None))
+}
+
+/// Busca un token con forma de timecode (`HH:MM:SS`, `HH:MM:SS:FF` o `;FF`).
+///
+/// Devuelve su rango de bytes y el timecode validado. Los tokens con forma de
+/// TC pero con valores fuera de rango se devuelven con `None` para que la
+/// cabecera siga reconociéndose y no se pierda la línea.
+fn find_inline_timecode(raw: &str) -> Option<(usize, usize, Option<RawTimecode>)> {
+    let bytes = raw.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let starts_token = bytes[index].is_ascii_digit()
+            && (index == 0 || !bytes[index - 1].is_ascii_alphanumeric());
+        if !starts_token {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut end = index;
+        while end < bytes.len() && matches!(bytes[end], b'0'..=b'9' | b':' | b';') {
+            end += 1;
+        }
+        let token = &raw[start..end];
+        if token.matches(':').count() >= 2 {
+            return Some((start, end, RawTimecode::parse(token)));
+        }
+        index = end.max(index + 1);
+    }
+    None
+}
+
+/// Elimina la etiqueta opcional `TC` / `T.C.` que precede al timecode.
+fn strip_trailing_tc_label(text: &str) -> &str {
+    fn trim(value: &str) -> &str {
+        value.trim_end_matches(|ch: char| {
+            ch.is_whitespace() || matches!(ch, '-' | '(' | '[' | '.' | ',')
+        })
+    }
+    let mut head = trim(text);
+    let upper = head.to_ascii_uppercase();
+    for label in ["TIME CODE", "TIMECODE", "T.C.", "TC"] {
+        if upper.ends_with(label) {
+            head = trim(&head[..head.len() - label.len()]);
+            break;
+        }
+    }
+    head
+}
+
+fn parse_take_header_core(raw: &str) -> Option<TakeHeader> {
     let trimmed = raw.trim().trim_matches('-').trim();
     let upper = trimmed.to_ascii_uppercase();
     let rest = upper.strip_prefix("TAKE")?;
@@ -1641,6 +1728,78 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.kind == WarningKind::InvalidTimecode));
+    }
+
+    #[test]
+    fn take_header_accepts_leading_zeros_and_inline_timecodes() {
+        let text = "TAKE 001\r\n01:00:01\r\n*ANA*\tUno.\r\n\
+                    Take 2 01:00:02\r\n*ANA*\tDos.\r\n\
+                    TAKE #3 - 01:00:03:12\r\n*LUIS*\tTres.\r\n\
+                    TAKE 4 (01:00:04)\r\n*LUIS*\tCuatro.\r\n\
+                    TAKE 5 TC 01:00:05\r\n*ANA*\tCinco.\r\n";
+        let script = parse_script(text, &options());
+        assert_eq!(script.take_count(), 5);
+        assert_eq!(
+            script.takes.iter().map(Take::key).collect::<Vec<_>>(),
+            vec!["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            script
+                .takes
+                .iter()
+                .map(|take| take.timecode.as_ref().map(|tc| tc.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                Some("01:00:01"),
+                Some("01:00:02"),
+                Some("01:00:03:12"),
+                Some("01:00:04"),
+                Some("01:00:05"),
+            ]
+        );
+        assert_eq!(script.takes[1].timecode_line, Some(3));
+        assert_eq!(script.takes[2].timecode_line, Some(5));
+        assert_eq!(script.to_text(), text);
+        assert!(script.warnings.is_empty(), "{:?}", script.warnings);
+    }
+
+    #[test]
+    fn load_complete_document_without_asterisks_tabs_or_truncation() {
+        let mut text = String::new();
+        for number in 1..=400u32 {
+            text.push_str(&format!("TAKE {number:03}\r\n"));
+            text.push_str(&format!("01:{:02}:{:02}\r\n", (number / 60) % 60, number % 60));
+            text.push_str("Línea de acción sin asteriscos ni tabuladores.\r\n");
+            text.push_str("*JORGE*\t\tDiálogo con varios tabuladores.\r\n");
+            text.push_str("*LUCÍA*\t(ON) ¿Seguimos hasta el final?\r\n");
+            text.push_str("\r\n");
+        }
+        text.push_str("TAKE #401\r\n01:59:59\r\n*NARRADOR*\tÚltima línea del documento.\r\n");
+
+        let script = parse_script(&text, &options());
+        assert_eq!(script.take_count(), 401);
+        assert_eq!(script.to_text(), text);
+        assert_eq!(
+            script.document.lines.len(),
+            text.matches('\n').count(),
+            "todas las líneas del archivo deben cargarse"
+        );
+        let last = script.document.lines.last().expect("última línea");
+        assert!(last.raw.contains("Última línea del documento"));
+        assert_eq!(script.takes[0].characters, vec!["JORGE", "LUCÍA"]);
+        assert_eq!(script.takes[399].characters, vec!["JORGE", "LUCÍA"]);
+    }
+
+    #[test]
+    fn header_with_invalid_inline_timecode_is_not_lost() {
+        let text = "TAKE 7 99:99:99\r\n*ANA*\tHola.\r\n";
+        let script = parse_script(text, &options());
+        assert_eq!(script.take_count(), 1);
+        assert!(matches!(
+            script.document.lines[0].kind,
+            ScriptLineKind::TakeHeader(_)
+        ));
+        assert_eq!(script.to_text(), text);
     }
 
     #[test]

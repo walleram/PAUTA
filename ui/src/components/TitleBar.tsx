@@ -93,7 +93,7 @@ export function TitleBar({
             type="button"
             onClick={onToggleSidebar}
             aria-pressed={!sidebarVisible}
-            title={`${sidebarVisible ? "Ocultar" : "Mostrar"} menú lateral (⌘⇧B / Ctrl+Shift+B)`}
+            title={`${sidebarVisible ? "Plegar" : "Expandir"} barra lateral (⌘⇧B / Ctrl+Shift+B)`}
             className={[
               "flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[10px] transition-colors",
               sidebarVisible
@@ -102,7 +102,7 @@ export function TitleBar({
             ].join(" ")}
           >
             <Icon name="panel" size={14} />
-            <span className="hidden 2xl:inline">{sidebarVisible ? "Ocultar menú" : "Mostrar menú"}</span>
+            <span className="hidden 2xl:inline">{sidebarVisible ? "Plegar menú" : "Expandir menú"}</span>
           </button>
         ) : null}
 
@@ -145,13 +145,13 @@ export function TitleBar({
             type="button"
             onClick={onToggleAutoScroll}
             aria-pressed={autoScroll}
-            title="Auto-scroll del guion: la vista acompaña al take activo del vídeo (se pausa al escribir)"
+            title="Auto-seguir TC: el guion acompaña al take activo del vídeo (se pausa al escribir)"
             className={[
               "rounded px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.08em] transition-colors",
               autoScroll ? "bg-success/15 text-success" : "text-ink-3 hover:text-ink-2",
             ].join(" ")}
           >
-            {compact ? "Auto" : "Auto-scroll"}
+            {compact ? "Auto TC" : "Auto-seguir TC"}
           </button>
         </div>
         <button

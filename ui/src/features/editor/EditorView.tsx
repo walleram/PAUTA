@@ -14,7 +14,7 @@ import { useStudio } from "../../state/StudioContext";
 import { usePlayer } from "../../state/PlayerContext";
 import { clamp, cx, formatNumber } from "../../lib/format";
 import { runMacro, type MacroContext, type TakeMode } from "../../lib/macros";
-import { formatTimecode, fpsValue, parseTimecode } from "../../lib/timecode";
+import { formatTimecode, fpsValue, parseTimecode, timecodeToFrames } from "../../lib/timecode";
 import { breakdownPreview, isTauri } from "../../lib/ipc";
 import type { LayoutMode, TakeState, ViewId } from "../../types";
 
@@ -45,8 +45,10 @@ const stateLabel: Record<TakeState, string> = {
 };
 
 function initialClassicSplit(): number {
-  const raw = Number(localStorage.getItem("pauta.classicSplit"));
-  return Number.isFinite(raw) && raw >= 28 && raw <= 72 ? raw : 69;
+  // La Vista Clásica comparte el espacio con la barra lateral: 48 % vídeo +
+  // 52 % guion mantiene ambos paneles utilizables en pantallas medianas.
+  const raw = Number(localStorage.getItem("pauta.classicSplit.v2"));
+  return Number.isFinite(raw) && raw >= 32 && raw <= 62 ? raw : 48;
 }
 
 function initialStudioVideoWidth(): number {
@@ -87,7 +89,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     createRevision,
     deleteRevision,
   } = useStudio();
-  const { followCursor, autoScroll, currentTimecode, seekToTc } = usePlayer();
+  const { followCursor, autoScroll, setAutoScroll, currentFrame, seekToTc } = usePlayer();
   const [mode, setMode] = useState<EditorMode>("pautado");
   const [takeMode, setTakeMode] = useState<TakeMode>("SOLO TC");
   const [shortTcMinutes, setShortTcMinutes] = useState(
@@ -109,6 +111,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   const [matchCase, setMatchCase] = useState(false);
   const [editTick, setEditTick] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scriptPreRef = useRef<HTMLPreElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
@@ -205,7 +208,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
           }
         }
         return (
-          <div key={key} className={lineClass}>
+          <div key={key} className={lineClass} data-script-line={index}>
             {body}
           </div>
         );
@@ -248,7 +251,8 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
 
   /**
    * Guion → Vídeo: al pulsar el encabezado de un take o cualquier línea de
-   * diálogo con TC válido, se hace seek inmediato al frame de ese TC.
+   * diálogo con TC válido, se hace seek inmediato al frame de ese TC. Es
+   * independiente de «Auto-seguir TC»; solo lo desactiva «Seguir cursor».
    */
   const seekFromCursor = () => {
     if (!followCursor) return;
@@ -292,27 +296,35 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   }, [activeTakeKey]);
 
   /**
-   * Vídeo → Guion: el último take cuyo TC sea menor o igual al TC actual del
-   * vídeo queda marcado como Take Activo.
+   * Vídeo → Guion: con el frame actual del reproductor (que ya incluye el
+   * offset de inicio de película) se busca el último take cuyo `startFrame`
+   * sea menor o igual. Ese take queda marcado como activo y el guion se
+   * desplaza hasta él, salvo que el operador haya apagado «Auto-seguir TC».
    */
-  useEffect(() => {
-    if (snapshot.takes.length === 0) return;
+  const takeFrames = useMemo(() => {
     const options = { fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame };
-    const frames = parseTimecode(currentTimecode, options);
-    const closest = snapshot.takes
+    return snapshot.takes
       .filter((take) => take.tc)
-      .sort((left, right) => parseTimecode(left.tc, options) - parseTimecode(right.tc, options))
-      .filter((take) => parseTimecode(take.tc, options) <= frames)
-      .at(-1);
-    if (closest && closest.key !== activeTakeKeyRef.current) {
-      activeTakeKeyRef.current = closest.key;
-      selectTake(closest.key);
+      .map((take) => ({ take, startFrame: timecodeToFrames(take.tc, options) }));
+  }, [snapshot.takes, snapshot.fps, snapshot.dropFrame]);
+
+  useEffect(() => {
+    if (!autoScroll || takeFrames.length === 0) return;
+    const active = takeFrames.reduce<(typeof takeFrames)[number] | null>((best, item) => {
+      if (item.startFrame > currentFrame) return best;
+      if (!best || item.startFrame > best.startFrame) return item;
+      return best;
+    }, null);
+    if (active && active.take.key !== activeTakeKeyRef.current) {
+      activeTakeKeyRef.current = active.take.key;
+      selectTake(active.take.key);
     }
-  }, [currentTimecode, snapshot.takes, snapshot.fps, snapshot.dropFrame, selectTake]);
+  }, [autoScroll, currentFrame, takeFrames, selectTake]);
 
   /**
-   * Auto-scroll del guion. Se pausa temporalmente mientras el usuario escribe o
-   * edita para no arrebatarle el cursor.
+   * Auto-scroll del guion. Usa la posición real de la línea renderizada (así
+   * respeta el ajuste de línea de la vista clásica) y se pausa mientras el
+   * operador escribe para no arrebatarle el cursor.
    */
   useEffect(() => {
     if (!autoScroll || !activeTake) return;
@@ -321,10 +333,18 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     const textarea = textareaRef.current;
     if (!textarea) return;
     const firstLine = activeTake.lines[0]?.index ?? 0;
-    const style = window.getComputedStyle(textarea);
-    const lineHeight = Number.parseFloat(style.lineHeight) || 22;
-    const paddingTop = Number.parseFloat(style.paddingTop) || 10;
-    const top = Math.max(0, paddingTop + firstLine * lineHeight - 32);
+    const node = scriptPreRef.current?.querySelector<HTMLElement>(
+      `[data-script-line="${firstLine}"]`,
+    );
+    let top: number;
+    if (node) {
+      top = Math.max(0, node.offsetTop - textarea.clientHeight / 3);
+    } else {
+      const style = window.getComputedStyle(textarea);
+      const lineHeight = Number.parseFloat(style.lineHeight) || 22;
+      const paddingTop = Number.parseFloat(style.paddingTop) || 10;
+      top = Math.max(0, paddingTop + firstLine * lineHeight - 32);
+    }
     textarea.scrollTo({ top, behavior: "smooth" });
     lastAutoScrollKeyRef.current = activeTake.key;
   }, [activeTake, activeTake?.key, autoScroll, editTick]);
@@ -494,7 +514,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      localStorage.setItem("pauta.classicSplit", String(Math.round(classicSplit * 10) / 10));
+      localStorage.setItem("pauta.classicSplit.v2", String(Math.round(classicSplit * 10) / 10));
     }, 160);
     return () => window.clearTimeout(timer);
   }, [classicSplit]);
@@ -528,7 +548,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     document.body.style.userSelect = "none";
     const onMove = (moveEvent: PointerEvent) => {
       const delta = ((moveEvent.clientX - startX) / Math.max(1, rect.width)) * 100;
-      setClassicSplit(clamp(start + delta, 28, 72));
+      setClassicSplit(clamp(start + delta, 32, 62));
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -566,7 +586,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     window.addEventListener("pointerup", onUp);
   };
 
-  const nudgeClassicSplit = (delta: number) => setClassicSplit((value) => clamp(value + delta, 28, 72));
+  const nudgeClassicSplit = (delta: number) => setClassicSplit((value) => clamp(value + delta, 32, 62));
   const nudgeStudioVideo = (delta: number) => setStudioVideoWidth((value) => clamp(value + delta, 300, 860));
 
   const handleWaveformVisibility = useCallback(
@@ -663,6 +683,20 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
             Take activo
           </span>
         ) : null}
+        <button
+          type="button"
+          aria-pressed={autoScroll}
+          onClick={() => setAutoScroll(!autoScroll)}
+          className={cx(
+            "ml-1 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.1em]",
+            autoScroll
+              ? "border-success/40 bg-success/10 text-success"
+              : "border-line text-ink-3 hover:text-ink-2",
+          )}
+          title="Sigue el timecode del vídeo y desplaza el guion al take activo"
+        >
+          Auto-seguir TC
+        </button>
         {compact ? (
           <span className="ml-1 max-w-[260px] truncate text-ink-3">· {snapshot.title}</span>
         ) : null}
@@ -716,10 +750,10 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
             <button
               type="button"
               className="rounded px-1.5 py-0.5 font-mono text-[9px] text-ink-3 hover:bg-surface-3 hover:text-ink-2"
-              onClick={() => setClassicSplit(47)}
-              title="Proporción equilibrada 47 / 53"
+              onClick={() => setClassicSplit(48)}
+              title="Proporción equilibrada con barra lateral: vídeo 48 / guion 52"
             >
-              47/53
+              48/52
             </button>
             <button
               type="button"
@@ -748,7 +782,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     <div className="flex min-h-0 flex-1">
       <div ref={splitRef} className="flex min-h-0 flex-1">
         {!classic ? (
-          <section className="flex w-[210px] shrink-0 flex-col border-r border-line bg-surface-1 2xl:w-[248px]">
+          <section key="take-rail" className="flex w-[210px] shrink-0 flex-col border-r border-line bg-surface-1 2xl:w-[248px]">
             <div className="border-b border-line px-3 py-2.5">
               <div className="flex items-center justify-between">
                 <div>
@@ -870,6 +904,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
         ) : null}
 
         <section
+          key="script-panel"
           className={cx(
             "flex min-w-0 flex-col",
             classic ? "order-2 mr2-paper flex-1" : "flex-1 bg-canvas",
@@ -1017,6 +1052,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                 ) : null}
                 <div className="relative min-w-0 flex-1 overflow-hidden">
                   <pre
+                    ref={scriptPreRef}
                     aria-hidden="true"
                     className={cx(
                       "pt-script pointer-events-none absolute inset-0 z-0 overflow-hidden px-3 py-2.5",
@@ -1137,6 +1173,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
         </section>
 
         <div
+          key="video-panel"
           className={cx(
             "relative shrink-0",
             classic ? "order-1 min-w-0 border-r border-[#8e9399]" : "border-l border-line",
@@ -1157,18 +1194,18 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
             role="separator"
             aria-orientation="vertical"
             aria-label={classic ? "Ajustar ancho del vídeo" : "Ajustar ancho del panel de vídeo"}
-            aria-valuemin={classic ? 28 : 300}
-            aria-valuemax={classic ? 72 : 860}
+            aria-valuemin={classic ? 32 : 300}
+            aria-valuemax={classic ? 62 : 860}
             aria-valuenow={Math.round(classic ? classicSplit : studioVideoWidth)}
             tabIndex={0}
             title={
               classic
-                ? "Arrastrar para redimensionar · doble clic para MR2 70/30"
+                ? "Arrastrar para redimensionar · doble clic para 48/52 (vídeo/guion)"
                 : "Arrastrar para redimensionar el vídeo · doble clic para 410 px"
             }
             onPointerDown={classic ? startClassicResize : startStudioResize}
             onDoubleClick={() => {
-              if (classic) setClassicSplit(69);
+              if (classic) setClassicSplit(48);
               else setStudioVideoWidth(410);
             }}
             onKeyDown={(event) => {

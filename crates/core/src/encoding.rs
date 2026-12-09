@@ -4,7 +4,13 @@
 //! ANSI/Windows-1252 (compatible con ISO-8859-1 para el rango habitual del
 //! español). El parser moderno acepta UTF-8 (con o sin BOM) al importar, pero
 //! al escribir en modo legacy reproduce CP1252 byte a byte.
+//!
+//! La lectura se hace siempre de forma tolerante: primero se intenta UTF-8
+//! estricto y, si el archivo no es UTF-8 válido, se decodifica **completo**
+//! como Windows-1252 con `encoding_rs`. Nunca se corta el archivo ni se abandona
+//! la lectura por un carácter acentuado o un símbolo desconocido.
 
+use encoding_rs::WINDOWS_1252;
 use thiserror::Error;
 
 /// Codificación detectada o solicitada para un archivo de texto.
@@ -57,19 +63,14 @@ const CP1252_HIGH: [char; 32] = [
 
 /// Decodifica bytes CP1252 a `String`.
 ///
-/// Los bytes 0x00..=0x7F y 0xA0..=0xFF coinciden con Unicode; el resto se
-/// resuelve con la tabla oficial de Windows-1252. Los cinco bytes indefinidos
-/// se mapean a controles C1 para no perder información.
+/// Se delega en `encoding_rs` (tabla oficial WHATWG de Windows-1252). La
+/// decodificación es total: cualquier byte, incluso los cinco indefinidos,
+/// produce un carácter, de modo que un archivo completo nunca se trunca.
 pub fn decode_cp1252(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for &byte in bytes {
-        if (0x80..=0x9F).contains(&byte) {
-            out.push(CP1252_HIGH[(byte - 0x80) as usize]);
-        } else {
-            out.push(char::from(byte));
-        }
-    }
-    out
+    WINDOWS_1252
+        .decode_without_bom_handling(bytes)
+        .0
+        .into_owned()
 }
 
 /// Codifica un `String` a bytes CP1252.
@@ -116,16 +117,28 @@ pub fn encode_iso_8859_1(text: &str) -> Result<Vec<u8>, EncodingError> {
 /// Decodifica un archivo legacy detectando BOM y UTF-8.
 ///
 /// Estrategia:
-/// 1. Si empieza por `EF BB BF`, se interpreta como UTF-8 con BOM.
+/// 1. Si empieza por `EF BB BF`, se interpreta como UTF-8 con BOM. Si el resto
+///    no fuese UTF-8 válido, se decodifica completo como CP1252.
 /// 2. Si es UTF-8 válido, se usa UTF-8.
-/// 3. En caso contrario, se usa CP1252 (que nunca falla al decodificar).
+/// 3. En caso contrario, se usa CP1252 mediante `encoding_rs` (que nunca falla
+///    al decodificar y cubre también los archivos guardados como ISO-8859-1
+///    para el rango español).
+///
+/// El texto devuelto contiene **todas** las líneas del archivo: la función no
+/// aplica límites de longitud ni se detiene ante caracteres no reconocidos.
 pub fn decode_legacy(bytes: &[u8]) -> Result<DecodedText, EncodingError> {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        let text = std::str::from_utf8(rest)
-            .map_err(|err| EncodingError::InvalidUtf8(err.to_string()))?;
+        let (text, had_errors) = encoding_rs::UTF_8.decode_without_bom_handling(rest);
+        if !had_errors {
+            return Ok(DecodedText {
+                text: text.into_owned(),
+                encoding: TextEncoding::Utf8Bom,
+                had_bom: true,
+            });
+        }
         return Ok(DecodedText {
-            text: text.to_owned(),
-            encoding: TextEncoding::Utf8Bom,
+            text: decode_cp1252(rest),
+            encoding: TextEncoding::Cp1252,
             had_bom: true,
         });
     }
@@ -195,6 +208,36 @@ mod tests {
         let ansi = decode_legacy(b"Jorge Garc\xeda").expect("cp1252");
         assert_eq!(ansi.encoding, TextEncoding::Cp1252);
         assert_eq!(ansi.text, "Jorge García");
+    }
+
+    #[test]
+    fn decode_legacy_falls_back_to_cp1252_for_all_special_characters() {
+        let original = "Dirección: «acción» — 1 € · ¿ñandú?\r\n";
+        let bytes = encode_cp1252(original).expect("cp1252");
+        let decoded = decode_legacy(&bytes).expect("fallback");
+        assert_eq!(decoded.encoding, TextEncoding::Cp1252);
+        assert_eq!(decoded.text, original);
+    }
+
+    #[test]
+    fn decode_legacy_bom_with_invalid_utf8_keeps_every_line() {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(b"L\xednea 1\r\nL\xednea 2\r\n");
+        let decoded = decode_legacy(&bytes).expect("bom cp1252");
+        assert_eq!(decoded.encoding, TextEncoding::Cp1252);
+        assert!(decoded.had_bom);
+        assert_eq!(decoded.text, "Línea 1\r\nLínea 2\r\n");
+    }
+
+    #[test]
+    fn decode_legacy_never_truncates_long_scripts() {
+        let block = "TAKE #7\r\n01:02:03\r\n*JORGE*\tHola, ¿qué tal?\r\n*LUCÍA*\tTodo bien.\r\n\r\n";
+        let original = block.repeat(1_500);
+        let bytes = encode_cp1252(&original).expect("cp1252");
+        let decoded = decode_legacy(&bytes).expect("legacy");
+        assert_eq!(decoded.encoding, TextEncoding::Cp1252);
+        assert_eq!(decoded.text, original);
+        assert_eq!(decoded.text.matches("TAKE #7").count(), 1_500);
     }
 
     #[test]
