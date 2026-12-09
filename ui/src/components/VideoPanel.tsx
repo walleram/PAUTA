@@ -356,6 +356,12 @@ export function VideoPanel({
         case "forward-5":
           seekToSeconds(currentTime + snapshot.settings.secondsStep);
           break;
+        case "frame-back":
+          seekToSeconds(currentTime - 1 / fps);
+          break;
+        case "frame-forward":
+          seekToSeconds(currentTime + 1 / fps);
+          break;
         case "back-5min":
           seekToSeconds(currentTime - snapshot.settings.minutesStep * 60);
           break;
@@ -434,24 +440,34 @@ export function VideoPanel({
           notify("Fuente de audio: vídeo");
           break;
         case "audio-left":
-        case "audio-right": {
+        case "audio-right":
+        case "audio-left-mute":
+        case "audio-right-mute":
+        case "audio-left-solo":
+        case "audio-right-solo": {
           if (!nativeMode) {
-            const next = !muted;
-            setMuted(next);
-            if (videoRef.current) videoRef.current.muted = next;
-            notify(next ? "Audio silenciado" : "Audio activado");
+            notify("Solo / Mute por canal requiere el motor VLC nativo");
             break;
           }
+          const wantsLeft = action.startsWith("audio-left");
+          const isSolo = action.endsWith("-solo");
           const leftMute =
-            action === "audio-left" ? !(nativeState?.leftMute ?? false) : nativeState?.leftMute ?? false;
+            wantsLeft && !isSolo
+              ? !(nativeState?.leftMute ?? false)
+              : nativeState?.leftMute ?? false;
           const rightMute =
-            action === "audio-right" ? !(nativeState?.rightMute ?? false) : nativeState?.rightMute ?? false;
-          void mediaSetChannelFlags(
-            leftMute,
-            rightMute,
-            nativeState?.leftSolo ?? false,
-            nativeState?.rightSolo ?? false,
-          ).then((state) => {
+            !wantsLeft && !isSolo
+              ? !(nativeState?.rightMute ?? false)
+              : nativeState?.rightMute ?? false;
+          const leftSolo =
+            wantsLeft && isSolo
+              ? !(nativeState?.leftSolo ?? false)
+              : nativeState?.leftSolo ?? false;
+          const rightSolo =
+            !wantsLeft && isSolo
+              ? !(nativeState?.rightSolo ?? false)
+              : nativeState?.rightSolo ?? false;
+          void mediaSetChannelFlags(leftMute, rightMute, leftSolo, rightSolo).then((state) => {
             if (state) setNativeState(state);
           });
           break;
@@ -467,6 +483,7 @@ export function VideoPanel({
     captureTcIn,
     captureTcOut,
     currentTime,
+    fps,
     loopIn,
     loopOut,
     muted,
@@ -705,20 +722,28 @@ export function VideoPanel({
       )}
     >
       {classic ? (
-        <div className="mr2-status mr2-font relative flex h-12 shrink-0 items-center px-3">
-          <div className="flex flex-col gap-[4px] text-[11px] font-bold uppercase leading-none tracking-[0.06em]">
+        <div className="mr2-status relative flex h-12 shrink-0 items-center px-3">
+          <div className="flex flex-col gap-1 text-[9px] font-semibold uppercase leading-none tracking-[0.08em]">
             <span
               className={
                 saveState === "dirty"
-                  ? "text-[#ff3b30]"
+                  ? "flex items-center gap-1.5 text-[#fb7185]"
                   : saveState === "saving"
-                    ? "text-[#8ec6ff]"
-                    : "mr2-status-green"
+                    ? "flex items-center gap-1.5 text-[#93c5fd]"
+                    : "mr2-status-green flex items-center gap-1.5"
               }
             >
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
               {saveState === "dirty" ? "NO GUARDADO" : saveState === "saving" ? "GUARDANDO" : "GUARDADO"}
             </span>
-            <span className={missingTc > 0 ? "text-[#f2b33d]" : "mr2-status-green"}>
+            <span
+              className={
+                missingTc > 0
+                  ? "flex items-center gap-1.5 text-[#fbbf24]"
+                  : "mr2-status-green flex items-center gap-1.5"
+              }
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
               {missingTc > 0 ? `${missingTc} TC PENDIENTES` : "SINCRO OK"}
             </span>
           </div>
@@ -728,20 +753,20 @@ export function VideoPanel({
                 type="button"
                 onClick={openCalibration}
                 title="Calibrar TC (Syncro / TC)"
-                className="mr2-status-tc pointer-events-auto cursor-pointer rounded-[2px] px-3 py-1 text-[clamp(20px,2.1vw,32px)] font-bold tabular-nums hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f6e34b]"
+                className="mr2-status-tc pointer-events-auto cursor-pointer text-[clamp(20px,2.1vw,32px)] font-bold tabular-nums transition-colors hover:text-[#bfdbfe] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]"
               >
                 {currentTc}
               </button>
-              <span className="font-mono text-[9px] text-[#cfcfcf]">
+              <span className="font-mono text-[9px] tabular-nums text-[#718096]">
                 {snapshot.fps} fps{snapshot.dropFrame ? " · DF" : ""}
               </span>
             </div>
             {hasMedia && tcOffsetSource === "none" ? (
-              <span className="rounded-[2px] border border-[#f2b33d]/60 bg-black/50 px-1.5 py-0.5 font-mono text-[8px] font-bold uppercase tracking-[0.08em] text-[#f2b33d]">
+              <span className="mr2-status-chip mr2-status-chip-accent">
                 SIN TC EMBEBIDO · CALIBRAR
               </span>
             ) : tcOffsetSource !== "none" ? (
-              <span className="rounded-[2px] bg-black/40 px-1.5 py-0.5 font-mono text-[7px] uppercase tracking-[0.08em] text-[#9fd0ff]">
+              <span className="mr2-status-chip">
                 TC {tcOffsetSource === "embedded" ? "EMBEBIDO" : "MANUAL"} ·{" "}
                 {tcOffsetFrames >= 0 ? "+" : ""}
                 {tcOffsetFrames} f
@@ -749,26 +774,36 @@ export function VideoPanel({
             ) : null}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <span className="font-mono text-[10px] uppercase text-[#ff6b4a]">
-              TAKE {activeTake?.key ?? "—"}
+            <button
+              type="button"
+              className={cx("mr2-status-wave", showWaveform && "is-on")}
+              onClick={() => setShowWaveform((value) => !value)}
+              title={showWaveform ? "Ocultar waveform (W)" : "Mostrar waveform (W)"}
+              aria-pressed={showWaveform}
+            >
+              <Icon name="wave" size={11} />
+              <span>WF</span>
+            </button>
+            <span className="mr2-status-chip">
+              TAKE <b>{activeTake?.key ?? "—"}</b>
             </span>
-            <span className="font-mono text-[10px] uppercase text-[#f2cf4a]">
-              Rest. {snapshot.estadillo.totalPending}
+            <span className="mr2-status-chip mr2-status-chip-accent">
+              REST. <b>{snapshot.estadillo.totalPending}</b>
             </span>
             <span
-              className={
-                playing
-                  ? "font-mono text-[11px] uppercase tracking-[0.06em] text-[#3ce35f]"
-                  : "font-mono text-[11px] uppercase tracking-[0.06em] text-[#e8e8e6]"
-              }
+              className={cx(
+                "flex items-center gap-1.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em]",
+                playing ? "text-[#4ade80]" : "text-[#718096]",
+              )}
             >
-              ▶ PLAY
+              <Icon name={playing ? "play" : "pause"} size={10} />
+              {playing ? "PLAY" : "PAUSA"}
             </span>
             <span className="flex items-end gap-[2px]" aria-hidden="true">
               {[6, 10, 8, 12, 7].map((height, index) => (
                 <span
                   key={index}
-                  className={playing ? "w-[2px] rounded-sm bg-[#3ce35f]" : "w-[2px] rounded-sm bg-[#3c4a3f]"}
+                  className={playing ? "w-[2px] rounded-sm bg-[#4ade80]" : "w-[2px] rounded-sm bg-[#2b3442]"}
                   style={{ height }}
                 />
               ))}
@@ -824,8 +859,11 @@ export function VideoPanel({
 
       {classic ? (
         <>
-          {showWaveform ? (
-            <>
+          <div
+            className={cx("mr2-wave-shell", showWaveform ? "is-open" : "is-closed")}
+            aria-hidden={!showWaveform}
+          >
+            <div className="mr2-wave-inner">
               <div
                 role="separator"
                 aria-orientation="horizontal"
@@ -833,7 +871,7 @@ export function VideoPanel({
                 aria-valuemin={40}
                 aria-valuemax={480}
                 aria-valuenow={Math.round(classicWaveformHeight)}
-                tabIndex={0}
+                tabIndex={showWaveform ? 0 : -1}
                 title="Arrastra para ajustar la waveform · doble clic para 54 px"
                 onPointerDown={startClassicWaveformResize}
                 onDoubleClick={() => setClassicWaveformHeight(54)}
@@ -847,17 +885,17 @@ export function VideoPanel({
                     setClassicWaveformHeight((value) => clamp(value - 12, 40, 480));
                   }
                 }}
-                className="group relative z-20 flex h-3 w-full shrink-0 cursor-row-resize items-center justify-center bg-black focus-visible:outline-none"
+                className="group relative z-20 flex h-3 w-full shrink-0 cursor-row-resize items-center justify-center bg-[#0b0e14] focus-visible:outline-none"
               >
-                <span className="h-px w-full bg-[#343434] transition-colors group-hover:bg-brass group-focus-visible:bg-brass" />
-                <span className="absolute h-1 w-12 rounded-full bg-[#5b5b5b] opacity-40 transition-opacity group-hover:bg-brass group-hover:opacity-100 group-focus-visible:bg-brass group-focus-visible:opacity-100" />
+                <span className="h-px w-full bg-[#2a3240] transition-colors group-hover:bg-[#3b82f6] group-focus-visible:bg-[#3b82f6]" />
+                <span className="absolute h-1 w-12 rounded-full bg-[#3a4352] opacity-70 transition-colors group-hover:bg-[#3b82f6] group-hover:opacity-100 group-focus-visible:bg-[#3b82f6] group-focus-visible:opacity-100" />
               </div>
-              <div data-theme="dark" className="shrink-0 bg-[#0b0b0b] px-2 py-1.5">
+              <div data-theme="dark" className="mr2-wave-panel shrink-0">
                 <div className="mb-1 flex items-center justify-between">
-                  <span className="mr2-font text-[9px] font-semibold uppercase tracking-[0.14em] text-[#9aa0a6]">
+                  <span className="font-mono text-[8px] font-semibold uppercase tracking-[0.14em] text-[#8b98ab]">
                     Waveform {decoding ? "· calculando…" : ""}
                   </span>
-                  <span className="font-mono text-[9px] text-[#6f767d]">
+                  <span className="font-mono text-[8px] tabular-nums text-[#5f6c80]">
                     {peaks.length ? `${peaks.length} peaks` : nativeMode ? "sin peaks" : url ? "sin peaks" : "—"}
                   </span>
                 </div>
@@ -874,8 +912,8 @@ export function VideoPanel({
                   onSelectMarker={(key) => onSelectTake(key)}
                 />
               </div>
-            </>
-          ) : null}
+            </div>
+          </div>
 
           <ClassicConsole
             counters={snapshot.counters}
@@ -889,6 +927,12 @@ export function VideoPanel({
             tcOffsetFrames={tcOffsetFrames}
             tcOffsetSource={tcOffsetSource}
             hasMedia={hasMedia}
+            audio={{
+              leftMute: nativeState?.leftMute ?? false,
+              rightMute: nativeState?.rightMute ?? false,
+              leftSolo: nativeState?.leftSolo ?? false,
+              rightSolo: nativeState?.rightSolo ?? false,
+            }}
             onCalibrate={openCalibration}
             onMacro={(id) => window.dispatchEvent(new CustomEvent("pauta:macro", { detail: id }))}
             onNotify={notify}

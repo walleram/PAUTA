@@ -37,6 +37,19 @@ function escapePattern(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Resalta acotaciones `(OFF)`, `(GS)`… dentro del papel de estudio. */
+function renderPaperText(text: string): ReactNode {
+  return text.split(/(\([^)]*\))/g).map((part, index) =>
+    part.startsWith("(") && part.endsWith(")") ? (
+      <span key={index} className="mr2-paper-direction">
+        {part}
+      </span>
+    ) : (
+      <span key={index}>{part}</span>
+    ),
+  );
+}
+
 const stateLabel: Record<TakeState, string> = {
   recorded: "grabado",
   pending: "pendiente",
@@ -158,26 +171,26 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
         const active = activeLineSet.has(index);
         const lineClass = cx(
           "block",
-          active && (paper ? "bg-[#fff1b8]" : "bg-brass/10"),
-          active && "shadow-[inset_2px_0_0_var(--pt-accent)]",
+          active && (paper ? "mr2-paper-active" : "bg-brass/10"),
+          active && !paper && "shadow-[inset_2px_0_0_var(--pt-accent)]",
         );
         let body: ReactNode;
         if (/^\s*TAKE\s*#?\s*\d+/i.test(line)) {
           body = (
-            <span className={paper ? "font-bold text-[#0b0b0b]" : "font-semibold text-brass"}>{line || " "}</span>
+            <span className={paper ? "mr2-paper-take" : "font-semibold text-brass"}>{line || " "}</span>
           );
         } else if (/^\s*\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?/.test(line)) {
-          body = <span className={paper ? "font-bold text-[#0b0b0b]" : "text-info"}>{line}</span>;
+          body = <span className={paper ? "mr2-paper-tc" : "text-info"}>{line}</span>;
         } else if (/^\s*--?\s*\[CA-SE\]/i.test(line)) {
           body = (
-            <span className={paper ? "font-bold text-[#0b0b0b]" : "font-semibold text-revision"}>{line}</span>
+            <span className={paper ? "mr2-paper-revision" : "font-semibold text-revision"}>{line}</span>
           );
         } else if (/^\s*ROLLO\s*#?\s*\d+/i.test(line)) {
           body = (
             <span
               className={cx(
                 "font-bold uppercase tracking-wide",
-                paper ? "text-[#0b0b0b]" : "text-brass",
+                paper ? "mr2-paper-roll" : "text-brass",
               )}
             >
               {line}
@@ -193,18 +206,20 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
               <>
                 <span>{character[1]}</span>
                 <span
-                  className={paper ? "text-[#0b0b0b]" : cx("font-semibold", !color && "text-brass")}
-                  style={!paper && color ? { color } : undefined}
+                  className={paper ? "mr2-paper-character" : cx("font-semibold", !color && "text-brass")}
+                  style={color ? { color } : undefined}
                 >
                   {token}
                 </span>
-                <span className={paper ? "text-[#141414]" : "text-ink"}>{character[3]}</span>
+                <span className={paper ? "mr2-paper-line" : "text-ink"}>
+                  {paper ? renderPaperText(character[3] ?? "") : character[3]}
+                </span>
               </>
             );
           } else {
             body = (
-              <span className={line.trim() ? (paper ? "text-[#141414]" : "text-ink-2") : "text-transparent"}>
-                {line || " "}
+              <span className={line.trim() ? (paper ? "mr2-paper-line" : "text-ink-2") : "text-transparent"}>
+                {paper ? renderPaperText(line) : line || " "}
               </span>
             );
           }
@@ -949,16 +964,16 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
           {!classic ? <MacroBar mode={takeMode} onRun={runMacroById} /> : null}
 
           {classic ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#c6cbd1] bg-[#eceef0] px-3 py-1 text-[9px] text-[#4a4e53]">
-              <span className="font-mono font-semibold text-[#111]">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#dde2e9] bg-[#f1f3f6] px-3 py-1.5 text-[9px] text-[#5b6575]">
+              <span className="font-mono font-semibold text-[#0f172a]">
                 {activeTake ? `TAKE #${activeTake.key}` : "sin take"}
               </span>
-              <span className="font-mono">{activeTake?.tc || "sin TC"}</span>
+              <span className="font-mono tabular-nums text-[#1d4ed8]">{activeTake?.tc || "sin TC"}</span>
               {activeTake && !activeTake.tc ? (
                 <button
                   type="button"
                   onClick={() => runMacroById("0")}
-                  className="rounded border border-[#b08a2e] bg-[#f5e6b8] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#6b4f00] hover:bg-[#efd999]"
+                  className="rounded border border-[#93c5fd] bg-[#e9f0fd] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#1d4ed8] hover:bg-[#dbe7fd]"
                   title={`Capturar el TC actual del vídeo (${currentTimecode}) en TAKE #${activeTake.key} y pasar al siguiente (0)`}
                 >
                   Capturar TC · {currentTimecode}
@@ -971,8 +986,8 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                 className={[
                   "ml-auto rounded border px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.08em]",
                   autoScroll
-                    ? "border-[#3f7d4a] bg-[#dcefdc] text-[#1e5a2a]"
-                    : "border-[#b9bec4] text-[#4a4e53]",
+                    ? "border-[#2563eb]/40 bg-[#e9f0fd] text-[#1d4ed8]"
+                    : "border-[#c7cdd6] text-[#5b6575]",
                 ].join(" ")}
                 title="Auto-seguir TC: el guion acompaña al take activo del vídeo"
               >
@@ -1035,21 +1050,21 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
               </span>
               <button
                 type="button"
-                className={cx("h-6 px-2 text-[9px]", classic ? "mr2-key" : "pt-button")}
+                className={cx("h-6 px-2 text-[9px]", classic ? "rounded border border-[#c7cdd6] bg-white text-[#334155] hover:bg-[#eef2f7]" : "pt-button")}
                 onClick={findNext}
               >
                 Siguiente
               </button>
               <button
                 type="button"
-                className={cx("h-6 px-2 text-[9px]", classic ? "mr2-key" : "pt-button")}
+                className={cx("h-6 px-2 text-[9px]", classic ? "rounded border border-[#c7cdd6] bg-white text-[#334155] hover:bg-[#eef2f7]" : "pt-button")}
                 onClick={replaceCurrent}
               >
                 Reemplazar
               </button>
               <button
                 type="button"
-                className={cx("h-6 px-2 text-[9px]", classic ? "mr2-key" : "pt-button")}
+                className={cx("h-6 px-2 text-[9px]", classic ? "rounded border border-[#c7cdd6] bg-white text-[#334155] hover:bg-[#eef2f7]" : "pt-button")}
                 onClick={replaceAll}
               >
                 Todo
@@ -1100,7 +1115,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
               <div
                 className={cx(
                   "flex min-h-0 flex-1 overflow-hidden",
-                  classic ? "bg-white" : "rounded-md border border-line bg-surface-1 shadow-panel",
+                  classic ? "bg-[#f7f8fa]" : "rounded-md border border-line bg-surface-1 shadow-panel",
                 )}
               >
                 {!classic ? (
@@ -1126,9 +1141,9 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                       // contenido al primer viewport y dejaría el resto en blanco
                       // al desplazar el textarea. El pre debe medir todo el
                       // documento; el padre es quien recorta la ventana visible.
-                      "pt-script pointer-events-none absolute left-0 top-0 z-0 px-3 py-2.5",
+                      "pt-script pointer-events-none absolute left-0 top-0 z-0 px-4 py-3",
                       classic
-                        ? "mr2-script-font w-full whitespace-pre-wrap break-words bg-white text-[16px] leading-[1.7] text-[#111]"
+                        ? "mr2-script-font w-full whitespace-pre-wrap break-words bg-[#f7f8fa] px-4 py-3 text-[16px] leading-[1.85] text-[#252b36]"
                         : "w-max min-w-full font-script whitespace-pre text-[13px] leading-[1.75] text-ink",
                     )}
                     style={{ transform: `translate(${-scrollLeft}px, ${-scrollTop}px)` }}
@@ -1167,9 +1182,9 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                       setScrollLeft(event.currentTarget.scrollLeft);
                     }}
                     className={cx(
-                      "pt-script absolute inset-0 z-10 h-full w-full resize-none bg-transparent px-3 py-2.5 font-script outline-none",
+                      "pt-script absolute inset-0 z-10 h-full w-full resize-none bg-transparent px-4 py-3 font-script outline-none",
                       classic
-                        ? "mr2-script-font caret-[#111] break-words text-[16px] leading-[1.7] text-transparent selection:bg-[#bcd7ff] [WebkitTextFillColor:transparent]"
+                        ? "mr2-script-font caret-[#1d4ed8] break-words text-[16px] leading-[1.85] text-transparent selection:bg-[#bfdbfe] [WebkitTextFillColor:transparent]"
                         : "text-[13px] leading-[1.75] text-transparent selection:bg-brass/25 [WebkitTextFillColor:transparent]",
                     )}
                     aria-label="Texto del guion"

@@ -511,8 +511,8 @@ input.mr2-readout {
 }
 
 .mr2-status-green {
-  color: #22ff32;
-  text-shadow: 0 0 6px rgb(0 255 40 / 45%);
+  color: #4ade80;
+  text-shadow: 0 0 6px rgb(74 222 128 / 25%);
 }
 
 .mr2-status-tc {
@@ -658,6 +658,743 @@ input.mr2-readout {
 .mr2-input:focus {
   border-color: #3f74c9;
   outline: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Rediseño Dark Studio de la Vista Clásica                            */
+/* Pads táctiles, cristal oscuro y acento azul PAU·TA.                 */
+/* ------------------------------------------------------------------ */
+
+.mr2-console {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgb(37 99 235 / 9%), transparent 62%),
+    linear-gradient(180deg, #0b0e14 0%, #0d1017 58%, #080a0f 100%);
+  border-top: 1px solid #232a36;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 4%),
+    0 -12px 32px rgb(0 0 0 / 38%);
+  color: #d8dee9;
+}
+
+.mr2-console-frame {
+  background: linear-gradient(180deg, #11151d 0%, #0c1016 100%);
+  border: 1px solid #252c38;
+  border-radius: 9px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 4%),
+    0 10px 24px rgb(0 0 0 / 32%);
+}
+
+.mr2-key {
+  display: flex;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  background: #161920;
+  border: 1px solid #282d3a;
+  border-radius: 7px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 5%),
+    0 1px 0 #05070a,
+    0 3px 7px rgb(0 0 0 / 28%);
+  color: #dbe4f0;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 5px;
+  text-align: left;
+  text-shadow: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 60ms ease;
+}
+
+.mr2-key:hover {
+  background: #1b1f28;
+  border-color: #3a4352;
+  filter: none;
+}
+
+.mr2-key:active,
+.mr2-key[data-pressed="true"] {
+  background: #10131a;
+  border-color: #2563eb;
+  box-shadow:
+    inset 0 0 0 1px rgb(37 99 235 / 38%),
+    0 0 16px rgb(37 99 235 / 22%);
+  transform: translateY(1px);
+}
+
+.mr2-key-legend {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  color: #7d8ba1;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.mr2-key-body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  color: #c8d3e3;
+}
+
+.mr2-key-inline {
+  gap: 4px;
+}
+
+.mr2-key-sub {
+  color: #7f8da2;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+}
+
+.mr2-key-main {
+  color: #e8eef8;
+}
+
+.mr2-cmd {
+  justify-content: center;
+  background: linear-gradient(180deg, #121720 0%, #0e1219 100%);
+  color: #d7e1ef;
+  text-shadow: none;
+}
+
+.mr2-cmd-bar {
+  height: 2px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1d4ed8, #60a5fa) !important;
+  box-shadow: 0 0 10px rgb(59 130 246 / 55%);
+}
+
+.mr2-cmd-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 2px;
+  color: #cbd6e6;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: clamp(8px, 0.55vw, 10px);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+}
+
+.mr2-tech-readout {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  background: #0a0d12;
+  border: 1px solid #222a36;
+  border-radius: 6px;
+  box-shadow: inset 0 2px 6px rgb(0 0 0 / 65%);
+  padding: 4px 6px;
+}
+
+.mr2-tech-value {
+  color: #e8efff;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.mr2-tech-meter {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #18202c;
+}
+
+.mr2-tech-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #1d4ed8, #3b82f6);
+  box-shadow: 0 0 8px rgb(59 130 246 / 55%);
+}
+
+.mr2-tech-label {
+  color: #6f7d92;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 6px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.mr2-sync-badge {
+  display: block;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgb(37 99 235 / 12%);
+  color: #93c5fd;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 6px;
+  line-height: 1.2;
+  padding: 1px 3px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr2-sync-badge-warn {
+  background: rgb(245 158 11 / 14%);
+  color: #fbbf24;
+}
+
+.mr2-source-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  background: #0f1219;
+  border: 1px solid #242c39;
+  border-radius: 7px;
+  padding: 3px 5px;
+}
+
+.mr2-source-label {
+  color: #5f6c80;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 6px;
+  letter-spacing: 0.14em;
+}
+
+.mr2-source-toggle {
+  display: flex;
+  min-height: 18px;
+  overflow: hidden;
+  border: 1px solid #2a3341;
+  border-radius: 5px;
+  background: #11151c;
+}
+
+.mr2-source-toggle > button {
+  flex: 1;
+  border-radius: 0;
+  color: #7e8ca2;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mr2-source-toggle > button + button {
+  border-left: 1px solid #2a3341;
+}
+
+.mr2-source-toggle > button[data-active="true"] {
+  background: rgb(37 99 235 / 20%);
+  color: #bfdbfe;
+  box-shadow: inset 0 0 0 1px rgb(37 99 235 / 30%);
+}
+
+.mr2-console-center {
+  background:
+    radial-gradient(circle at 50% 0%, rgb(37 99 235 / 10%), transparent 58%),
+    linear-gradient(180deg, #12151c 0%, #0d1016 100%);
+  border: 1px solid #252c38;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 4%),
+    0 10px 26px rgb(0 0 0 / 34%);
+  color: #dbe4f0;
+}
+
+.mr2-center-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mr2-count-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.mr2-count-label {
+  color: #718096;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 7px;
+  letter-spacing: 0.12em;
+}
+
+.mr2-count-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: #29313e;
+}
+
+.mr2-counter {
+  min-width: 34px;
+  background: #090c11;
+  border: 1px solid #232b38;
+  border-radius: 5px;
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 70%);
+  color: #dbeafe;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 21px;
+  text-align: center;
+}
+
+.mr2-fps-chip {
+  flex-shrink: 0;
+  border: 1px solid #263040;
+  border-radius: 999px;
+  background: #0d1118;
+  color: #7f8da2;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+}
+
+.mr2-transport-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mr2-mini-btn {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid #282f3c;
+  border-radius: 6px;
+  background: #161a22;
+  color: #aab7ca;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.035em;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mr2-mini-btn:hover {
+  background: #1d222c;
+  border-color: #3a4352;
+  color: #e2e9f4;
+}
+
+.mr2-mini-btn:active {
+  background: #10131a;
+  border-color: #2563eb;
+  transform: translateY(1px);
+}
+
+.mr2-mini-btn-accent {
+  color: #93c5fd;
+}
+
+.mr2-mini-sep {
+  width: 1px;
+  height: 18px;
+  background: #29313e;
+}
+
+.mr2-channel-row {
+  display: flex;
+  gap: 6px;
+}
+
+.mr2-channel {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid #222a36;
+  border-radius: 6px;
+  background: #0e1117;
+  padding: 3px 4px;
+}
+
+.mr2-channel-name {
+  flex: 1;
+  color: #8b98ab;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.mr2-channel-btn {
+  width: 18px;
+  height: 18px;
+  border: 1px solid #2b3341;
+  border-radius: 4px;
+  background: #161a22;
+  color: #8e9cb0;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mr2-channel-btn:hover {
+  border-color: #3a4352;
+  color: #dbe4f0;
+}
+
+.mr2-channel-btn[data-on="true"] {
+  background: rgb(37 99 235 / 22%);
+  border-color: #2563eb;
+  color: #bfdbfe;
+  box-shadow: 0 0 8px rgb(37 99 235 / 25%);
+}
+
+.mr2-channel-btn[data-kind="mute"][data-on="true"] {
+  background: rgb(239 68 68 / 18%);
+  border-color: #ef4444;
+  color: #fca5a5;
+  box-shadow: 0 0 8px rgb(239 68 68 / 22%);
+}
+
+.mr2-signature {
+  display: flex;
+  margin-top: auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #6b7a90;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+}
+
+.mr2-signature small {
+  color: #3f4c60;
+  font-size: 6px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+}
+
+.mr2-action-column {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mr2-action {
+  display: flex;
+  width: 100%;
+  min-height: 25px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  border: 1px solid #282f3c;
+  border-radius: 6px;
+  background: #1c202b;
+  color: #c3cedd;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mr2-action:hover {
+  background: #232836;
+  border-color: #3a4354;
+  color: #eef3fa;
+}
+
+.mr2-action:active {
+  background: #171b24;
+  transform: translateY(1px);
+}
+
+.mr2-action svg {
+  flex-shrink: 0;
+  color: #7f8da2;
+}
+
+.mr2-action-primary {
+  border-color: #3b82f6;
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 4px 14px rgb(37 99 235 / 28%);
+}
+
+.mr2-action-primary:hover {
+  border-color: #60a5fa;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.mr2-action-primary svg {
+  color: #dbeafe;
+}
+
+.mr2-action-toggle {
+  border-color: #2563eb;
+  color: #93c5fd;
+  box-shadow: inset 0 0 0 1px rgb(37 99 235 / 30%);
+}
+
+.mr2-menu {
+  overflow: hidden;
+  border: 1px solid #2a3240;
+  border-radius: 9px;
+  background: #12161e;
+  box-shadow: 0 20px 50px rgb(0 0 0 / 58%);
+  color: #cbd6e6;
+  padding: 8px;
+}
+
+.mr2-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: #7f8da2;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.mr2-menu-chip {
+  border: 1px solid #2b3442;
+  border-radius: 4px;
+  background: #0d1118;
+  color: #93c5fd;
+  font-size: 7px;
+  padding: 2px 5px;
+}
+
+.mr2-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #252d3a;
+  border-radius: 5px;
+  background: #171c25;
+  color: #c3cedd;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-size: 9px;
+  padding: 5px 6px;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.mr2-menu-item:hover {
+  background: #1e2430;
+  border-color: #3b4655;
+  color: #eef3fa;
+}
+
+.mr2-menu-key {
+  min-width: 28px;
+  border: 1px solid #2a3444;
+  border-radius: 3px;
+  background: #0b0f15;
+  color: #93c5fd;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  padding: 2px 4px;
+  text-align: center;
+}
+
+/* Barra superior del visor. */
+.mr2-status {
+  background: linear-gradient(180deg, #0c0f15 0%, #090b10 100%);
+  border-bottom: 1px solid #202733;
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 3%);
+  color: #dbe4ef;
+  font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.mr2-status-tc {
+  border: 1px solid #2f3a4b;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #0a0d13 0%, #05070b 100%);
+  box-shadow:
+    inset 0 1px 5px #000,
+    0 0 0 1px rgb(37 99 235 / 12%),
+    0 0 18px rgb(37 99 235 / 10%);
+  color: #f1f6ff;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  padding: 3px 12px;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 85%);
+}
+
+.mr2-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #28303d;
+  border-radius: 4px;
+  background: #11151c;
+  color: #7f8da2;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  text-transform: uppercase;
+}
+
+.mr2-status-chip b {
+  color: #dbe4ef;
+  font-weight: 600;
+}
+
+.mr2-status-chip-accent {
+  border-color: rgb(245 158 11 / 30%);
+  color: #fbbf24;
+}
+
+.mr2-status-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #28303d;
+  border-radius: 4px;
+  background: #11151c;
+  color: #7f8da2;
+  font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.mr2-status-wave:hover,
+.mr2-status-wave.is-on {
+  border-color: rgb(37 99 235 / 45%);
+  background: rgb(37 99 235 / 14%);
+  color: #93c5fd;
+}
+
+/* Onda plegable con transición suave. */
+.mr2-wave-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms ease,
+    opacity 180ms ease;
+}
+
+.mr2-wave-shell.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mr2-wave-shell.is-closed {
+  pointer-events: none;
+}
+
+.mr2-wave-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mr2-wave-panel {
+  background: #090c11;
+  border-top: 1px solid #1f2633;
+  padding: 6px 8px 7px;
+}
+
+/* Papel de estudio del guion clásico. */
+.mr2-paper {
+  background: #f7f8fa;
+  color: #1b2028;
+  -webkit-font-smoothing: auto;
+  text-rendering: geometricPrecision;
+}
+
+.mr2-paper .mr2-script-input::selection {
+  background: rgb(37 99 235 / 22%);
+}
+
+.mr2-paper-active {
+  border-radius: 2px;
+  background: #e9f0fd;
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.mr2-paper-take {
+  color: #0f172a;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.mr2-paper-tc {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.mr2-paper-revision {
+  color: #6d28d9;
+  font-weight: 600;
+}
+
+.mr2-paper-roll {
+  color: #0f172a;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.mr2-paper-character {
+  color: #1e3a8a;
+  font-weight: 700;
+}
+
+.mr2-paper-direction {
+  color: #64748b;
+  font-style: italic;
+  font-weight: 500;
+}
+
+.mr2-paper-line {
+  color: #252b36;
 }
 
 @media print {

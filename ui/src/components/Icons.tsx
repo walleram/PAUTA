@@ -31,7 +31,15 @@ export type IconName =
   | "panel"
   | "list"
   | "skip-back"
-  | "skip-forward";
+  | "skip-forward"
+  | "frame-back"
+  | "frame-forward"
+  | "speed-down"
+  | "speed-normal"
+  | "speed-up"
+  | "wave"
+  | "loop-in"
+  | "loop-out";
 
 interface IconProps extends SVGProps<SVGSVGElement> {
   name: IconName;
@@ -182,6 +190,50 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M5 5v14l11-7L5 5Z" />
       <path d="M19 5v14" />
+    </>
+  ),
+  "frame-back": (
+    <>
+      <path d="M16 5v14" />
+      <path d="M20 5 9 12l11 7V5Z" />
+    </>
+  ),
+  "frame-forward": (
+    <>
+      <path d="M8 5v14" />
+      <path d="M4 5l11 7L4 19V5Z" />
+    </>
+  ),
+  "speed-down": (
+    <>
+      <path d="m14 6-6 6 6 6M20 6l-6 6 6 6" />
+    </>
+  ),
+  "speed-normal": (
+    <>
+      <path d="M4 8v8M20 8v8M8 12h8" />
+    </>
+  ),
+  "speed-up": (
+    <>
+      <path d="m10 6 6 6-6 6M4 6l6 6-6 6" />
+    </>
+  ),
+  wave: (
+    <>
+      <path d="M3 12h2l2-6 3 12 3-9 2 6 2-3h4" />
+    </>
+  ),
+  "loop-in": (
+    <>
+      <path d="M4 8h9a5 5 0 0 1 0 10H8" />
+      <path d="m8 14-4 4 4 4" />
+    </>
+  ),
+  "loop-out": (
+    <>
+      <path d="M20 8h-9a5 5 0 0 0 0 10h5" />
+      <path d="m16 14 4 4-4 4" />
     </>
   ),
 };
