@@ -23,3 +23,6 @@ src-tauri/resources/
 
 # Enlace local de caché de compilación
 /target
+
+# Iconos personalizados de carpetas macOS
+Icon?
