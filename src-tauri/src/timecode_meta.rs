@@ -16,6 +16,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::Command;
 
+use pauta_core::{Fps, Timecode};
 use serde::{Deserialize, Serialize};
 
 /// Pista de timecode inicial detectada.
@@ -46,15 +47,63 @@ impl StartTimecodeDto {
     }
 }
 
-/// Detecta el timecode inicial de `path`.
-pub fn detect(path: &Path) -> StartTimecodeDto {
-    if let Some(dto) = probe_ffprobe(path) {
-        return dto;
+/// Metadatos técnicos detectados en el contenedor del vídeo.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaMetadataDto {
+    /// FPS real detectado (p. ej. `24000/1001` = `23.976…`).
+    pub fps: Option<f64>,
+    /// Origen del FPS: `ffprobe`, `mp4-stts` o `none`.
+    pub fps_source: &'static str,
+    /// Start TC embebido, si existe.
+    pub start_timecode: StartTimecodeDto,
+}
+
+impl MediaMetadataDto {
+    fn none() -> Self {
+        Self {
+            fps: None,
+            fps_source: "none",
+            start_timecode: StartTimecodeDto::none(),
+        }
     }
-    if let Some(dto) = probe_mp4(path) {
-        return dto;
+}
+
+#[derive(Debug)]
+struct Probe {
+    fps: Option<f64>,
+    start: Option<StartTimecodeDto>,
+}
+
+/// Detecta FPS y Start TC combinando `ffprobe` con el lector nativo MP4/MOV.
+pub fn detect_metadata(path: &Path) -> MediaMetadataDto {
+    let ffprobe = probe_ffprobe(path);
+    let native = probe_mp4(path);
+
+    let ffprobe_fps = ffprobe.as_ref().and_then(|probe| probe.fps);
+    let native_fps = native.as_ref().and_then(|probe| probe.fps);
+    let fps = ffprobe_fps.or(native_fps);
+    let fps_source = if ffprobe_fps.is_some() {
+        "ffprobe"
+    } else if native_fps.is_some() {
+        "mp4-stts"
+    } else {
+        "none"
+    };
+
+    let start = ffprobe
+        .and_then(|probe| probe.start)
+        .or_else(|| native.and_then(|probe| probe.start))
+        .unwrap_or_else(StartTimecodeDto::none);
+
+    if fps.is_none() && start.source == "none" {
+        return MediaMetadataDto::none();
     }
-    StartTimecodeDto::none()
+    MediaMetadataDto {
+        fps,
+        fps_source,
+        start_timecode: start,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -80,16 +129,20 @@ struct FfprobeStream {
     #[serde(default)]
     codec_type: Option<String>,
     #[serde(default)]
+    avg_frame_rate: Option<String>,
+    #[serde(default)]
+    r_frame_rate: Option<String>,
+    #[serde(default)]
     tags: Option<BTreeMap<String, String>>,
 }
 
-fn probe_ffprobe(path: &Path) -> Option<StartTimecodeDto> {
+fn probe_ffprobe(path: &Path) -> Option<Probe> {
     let output = Command::new("ffprobe")
         .args([
             "-v",
             "error",
             "-show_entries",
-            "format_tags=timecode:stream_tags=timecode",
+            "format_tags=timecode:stream=codec_type,avg_frame_rate,r_frame_rate:stream_tags=timecode",
             "-of",
             "json",
         ])
@@ -100,6 +153,24 @@ fn probe_ffprobe(path: &Path) -> Option<StartTimecodeDto> {
         return None;
     }
     let parsed: FfprobeOutput = serde_json::from_slice(&output.stdout).ok()?;
+
+    let fps = parsed
+        .streams
+        .iter()
+        .filter(|stream| {
+            stream
+                .codec_type
+                .as_deref()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("video"))
+        })
+        .find_map(|stream| {
+            stream
+                .avg_frame_rate
+                .as_deref()
+                .and_then(parse_frame_rate)
+                .or_else(|| stream.r_frame_rate.as_deref().and_then(parse_frame_rate))
+        });
+
     let mut candidates: Vec<&str> = Vec::new();
     for stream in &parsed.streams {
         if stream
@@ -117,26 +188,68 @@ fn probe_ffprobe(path: &Path) -> Option<StartTimecodeDto> {
             candidates.push(value);
         }
     }
-    if let Some(value) = parsed.format.as_ref().and_then(|format| {
-        format
-            .tags
-            .as_ref()
-            .and_then(find_timecode)
-    }) {
+    if let Some(value) = parsed
+        .format
+        .as_ref()
+        .and_then(|format| format.tags.as_ref().and_then(find_timecode))
+    {
         candidates.push(value);
     }
-    for value in candidates {
-        if let Some((timecode, drop_frame)) = normalize_timecode(value) {
-            return Some(StartTimecodeDto {
-                timecode: Some(timecode),
-                frames: None,
-                drop_frame,
-                frame_rate: None,
-                source: "ffprobe",
-            });
+    let start = candidates
+        .into_iter()
+        .find_map(|value| normalize_timecode(value))
+        .map(|(timecode, drop_frame)| StartTimecodeDto {
+            timecode: Some(timecode),
+            frames: None,
+            drop_frame,
+            frame_rate: None,
+            source: "ffprobe",
+        });
+
+    if fps.is_none() && start.is_none() {
+        return None;
+    }
+    Some(Probe { fps, start })
+}
+
+/// Interpreta `24000/1001`, `30000/1001`, `25/1`… y devuelve el FPS real.
+fn parse_frame_rate(value: &str) -> Option<f64> {
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("N/A") || value == "0/0" {
+        return None;
+    }
+    let (numerator, denominator) = value.split_once('/')?;
+    let numerator = numerator.trim().parse::<u32>().ok()?;
+    let denominator = denominator.trim().parse::<u32>().ok()?;
+    if numerator == 0 || denominator == 0 {
+        return None;
+    }
+    Some(canonical_fps(numerator, denominator))
+}
+
+fn canonical_fps(numerator: u32, denominator: u32) -> f64 {
+    match (numerator, denominator) {
+        (24_000, 1_001) => 24_000.0 / 1_001.0,
+        (30_000, 1_001) => 30_000.0 / 1_001.0,
+        (60_000, 1_001) => 60_000.0 / 1_001.0,
+        _ => f64::from(numerator) / f64::from(denominator),
+    }
+}
+
+fn fps_for_value(value: f64) -> Option<Fps> {
+    for standard in ["23.976", "24", "25", "29.97", "30", "50", "59.94", "60"] {
+        if let Ok(fps) = standard.parse::<Fps>() {
+            if (fps.as_f64() - value).abs() < 0.01 {
+                return Some(fps);
+            }
         }
     }
-    None
+    let rounded = value.round();
+    if (value - rounded).abs() < 0.001 && (1.0..=240.0).contains(&rounded) {
+        Fps::new(rounded as u32, 1).ok()
+    } else {
+        None
+    }
 }
 
 fn find_timecode<S: AsRef<str>>(tags: &BTreeMap<String, S>) -> Option<&str> {
@@ -203,28 +316,80 @@ struct Atom {
     end: u64,
 }
 
-fn probe_mp4(path: &Path) -> Option<StartTimecodeDto> {
+fn probe_mp4(path: &Path) -> Option<Probe> {
     let mut file = File::open(path).ok()?;
     let total = file.metadata().ok()?.len();
     let top = read_children(&mut file, 0, total, 0)?;
     let moov = top.iter().find(|atom| &atom.kind == b"moov")?;
     let traks = read_children(&mut file, moov.data, moov.end, 1)?;
+
+    let mut fps = None;
+    let mut start = None;
     for trak in traks.iter().filter(|atom| &atom.kind == b"trak") {
-        let Some((frames, frame_rate, drop_frame)) = read_timecode_track(&mut file, trak) else {
-            continue;
-        };
-        return Some(StartTimecodeDto {
-            timecode: None,
-            frames: Some(frames),
-            drop_frame,
-            frame_rate,
-            source: "mp4-tmcd",
-        });
+        if fps.is_none() {
+            fps = read_video_track_fps(&mut file, trak);
+        }
+        if start.is_none() {
+            start = read_timecode_track(&mut file, trak);
+        }
     }
-    None
+    if fps.is_none() && start.is_none() {
+        return None;
+    }
+    Some(Probe { fps, start })
 }
 
-fn read_timecode_track(file: &mut File, trak: &Atom) -> Option<(i64, Option<f64>, bool)> {
+/// Calcula el FPS real de una pista de vídeo a partir de `mdhd.timescale` y
+/// los deltas de `stts`: `fps = timescale * samples / duration`.
+fn read_video_track_fps(file: &mut File, trak: &Atom) -> Option<f64> {
+    let mdia = child(file, trak, b"mdia")?;
+    let hdlr = child(file, &mdia, b"hdlr")?;
+    let handler = read_bytes(file, hdlr.data, 12)?;
+    if &handler[8..12] != b"vide" {
+        return None;
+    }
+    let mdhd = child(file, &mdia, b"mdhd")?;
+    let header = read_bytes(file, mdhd.data, 24)?;
+    let timescale_offset = if header[0] == 1 { 20 } else { 12 };
+    let timescale = u32::from_be_bytes(
+        read_bytes(file, mdhd.data + timescale_offset, 4)?
+            .as_slice()
+            .try_into()
+            .ok()?,
+    );
+    if timescale == 0 {
+        return None;
+    }
+    let minf = child(file, &mdia, b"minf")?;
+    let stbl = child(file, &minf, b"stbl")?;
+    let stts = child(file, &stbl, b"stts")?;
+    let (samples, duration) = read_stts_totals(file, &stts)?;
+    if samples == 0 || duration == 0 {
+        return None;
+    }
+    Some(f64::from(timescale) * samples as f64 / duration as f64)
+}
+
+fn read_stts_totals(file: &mut File, stts: &Atom) -> Option<(u64, u64)> {
+    let header = read_bytes(file, stts.data, 8)?;
+    let entries = u32::from_be_bytes(header[4..8].try_into().ok()?) as usize;
+    if entries == 0 {
+        return None;
+    }
+    let length = entries.checked_mul(8)?;
+    let payload = read_bytes_limited(file, stts.data + 8, length, 1_048_576)?;
+    let mut samples = 0u64;
+    let mut duration = 0u64;
+    for chunk in payload.chunks_exact(8) {
+        let count = u32::from_be_bytes(chunk[0..4].try_into().ok()?) as u64;
+        let delta = u32::from_be_bytes(chunk[4..8].try_into().ok()?) as u64;
+        samples = samples.saturating_add(count);
+        duration = duration.saturating_add(count.saturating_mul(delta));
+    }
+    Some((samples, duration))
+}
+
+fn read_timecode_track(file: &mut File, trak: &Atom) -> Option<StartTimecodeDto> {
     let mdia = child(file, trak, b"mdia")?;
     let hdlr = child(file, &mdia, b"hdlr")?;
     let handler = read_bytes(file, hdlr.data, 12)?;
@@ -277,7 +442,19 @@ fn read_timecode_track(file: &mut File, trak: &Atom) -> Option<(i64, Option<f64>
     // drop-frame. El resto de bits es el número de fotograma inicial.
     let drop_frame = raw & 0x8000_0000 != 0 || flags & 0x0000_0001 != 0;
     let frames = i64::from(raw & 0x7FFF_FFFF);
-    Some((frames, frame_rate, drop_frame))
+
+    let timecode = frame_rate
+        .and_then(fps_for_value)
+        .and_then(|fps| Timecode::from_total_frames(frames, fps, drop_frame).ok())
+        .map(|timecode| timecode.format());
+
+    Some(StartTimecodeDto {
+        timecode,
+        frames: Some(frames),
+        drop_frame,
+        frame_rate,
+        source: "mp4-tmcd",
+    })
 }
 
 fn child(file: &mut File, parent: &Atom, kind: &[u8; 4]) -> Option<Atom> {
@@ -321,7 +498,16 @@ fn read_children(file: &mut File, start: u64, end: u64, depth: usize) -> Option<
 }
 
 fn read_bytes(file: &mut File, offset: u64, length: usize) -> Option<Vec<u8>> {
-    if length > 64 {
+    read_bytes_limited(file, offset, length, 64)
+}
+
+fn read_bytes_limited(
+    file: &mut File,
+    offset: u64,
+    length: usize,
+    max: usize,
+) -> Option<Vec<u8>> {
+    if length > max {
         return None;
     }
     let mut buffer = vec![0u8; length];
@@ -423,11 +609,59 @@ mod tests {
             82650
         ));
         std::fs::write(&path, mp4_with_tmcd(82650, 0)).expect("write");
-        let detected = probe_mp4(&path).expect("tmcd");
+        let probe = probe_mp4(&path).expect("tmcd");
+        let detected = probe.start.expect("start tc");
         assert_eq!(detected.frames, Some(82650));
         assert_eq!(detected.frame_rate, Some(25.0));
+        assert_eq!(detected.timecode.as_deref(), Some("00:55:06:00"));
         assert!(!detected.drop_frame);
         assert_eq!(detected.source, "mp4-tmcd");
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn mp4_with_video_fps(timescale: u32, sample_delta: u32, sample_count: u32) -> Vec<u8> {
+        let mut hdlr_payload = vec![0u8; 8];
+        hdlr_payload.extend_from_slice(b"vide");
+        hdlr_payload.extend_from_slice(&[0u8; 12]);
+        let hdlr = atom(b"hdlr", &hdlr_payload);
+
+        let mut mdhd_payload = vec![0u8; 24];
+        mdhd_payload[12..16].copy_from_slice(&timescale.to_be_bytes());
+        mdhd_payload[16..20].copy_from_slice(&sample_delta.to_be_bytes());
+        let mdhd = atom(b"mdhd", &mdhd_payload);
+
+        let mut stts_payload = vec![0u8; 8];
+        stts_payload[4..8].copy_from_slice(&1u32.to_be_bytes());
+        stts_payload.extend_from_slice(&sample_count.to_be_bytes());
+        stts_payload.extend_from_slice(&sample_delta.to_be_bytes());
+        let stts = atom(b"stts", &stts_payload);
+        let stbl = atom(b"stbl", &stts);
+        let minf = atom(b"minf", &stbl);
+        let mut mdia_payload = Vec::new();
+        mdia_payload.extend_from_slice(&hdlr);
+        mdia_payload.extend_from_slice(&mdhd);
+        mdia_payload.extend_from_slice(&minf);
+        let mdia = atom(b"mdia", &mdia_payload);
+        let trak = atom(b"trak", &mdia);
+        let moov = atom(b"moov", &trak);
+        moov
+    }
+
+    #[test]
+    fn reads_video_fps_from_mp4_stts() {
+        let path = std::env::temp_dir().join(format!(
+            "pauta-fps-{}-{}.mp4",
+            std::process::id(),
+            24000
+        ));
+        std::fs::write(
+            &path,
+            mp4_with_video_fps(24_000, 1_001, 120),
+        )
+        .expect("write");
+        let probe = probe_mp4(&path).expect("fps");
+        let fps = probe.fps.expect("fps detectado");
+        assert!((fps - 24_000.0 / 1_001.0).abs() < 0.0001);
         let _ = std::fs::remove_file(path);
     }
 
@@ -439,8 +673,8 @@ mod tests {
             82650
         ));
         std::fs::write(&path, mp4_with_tmcd(82650, 1)).expect("write");
-        let detected = probe_mp4(&path).expect("tmcd");
-        assert!(detected.drop_frame);
+        let probe = probe_mp4(&path).expect("tmcd");
+        assert!(probe.start.expect("start tc").drop_frame);
         let _ = std::fs::remove_file(path);
     }
 
@@ -469,13 +703,17 @@ mod tests {
         if !status.is_ok_and(|status| status.success()) {
             return;
         }
-        let detected = detect(&path);
+        let metadata = detect_metadata(&path);
+        let detected = metadata.start_timecode;
         assert_ne!(detected.source, "none");
         if let Some(timecode) = detected.timecode.as_deref() {
             assert_eq!(timecode, "00:55:06:00");
         }
         if let Some(frames) = detected.frames {
             assert_eq!(frames, 82650);
+        }
+        if let Some(fps) = metadata.fps {
+            assert!((fps - 25.0).abs() < 0.01);
         }
         let _ = std::fs::remove_file(path);
     }

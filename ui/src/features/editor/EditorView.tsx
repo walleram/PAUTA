@@ -565,12 +565,6 @@ export function EditorView({ layout, onToggleLayout, onNavigate, onLoadScript }:
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.tagName === "SELECT" ||
-        target?.isContentEditable;
       if (event.metaKey || event.ctrlKey) {
         if (event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
           event.preventDefault();
@@ -608,11 +602,11 @@ export function EditorView({ layout, onToggleLayout, onNavigate, onLoadScript }:
         runMacroById(event.key);
         return;
       }
-      if (!typing && event.code === "Numpad0") {
+      if (event.code === "Numpad0") {
         event.preventDefault();
         runMacroById("numpad-0");
       }
-      if (!typing && event.code === "NumpadDecimal") {
+      if (event.code === "NumpadDecimal") {
         event.preventDefault();
         runMacroById("numpad-decimal");
       }

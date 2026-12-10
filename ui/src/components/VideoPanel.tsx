@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Icon } from "./Icons";
 import { ClassicConsole } from "./ClassicConsole";
+import { FpsSelector } from "./FpsSelector";
 import { TimecodeCalibrationDialog } from "./TimecodeCalibrationDialog";
 import { Waveform, type WaveformMarker } from "./Waveform";
 import { useStudio } from "../state/StudioContext";
@@ -26,6 +27,7 @@ import {
   mediaAudioTracks,
   mediaFrame,
   mediaSetAudioTrack,
+  mediaSetChannel,
   mediaSetChannelFlags,
   mediaSetMute,
   mediaSetRate,
@@ -68,8 +70,16 @@ export function VideoPanel({
   onNavigate,
 }: VideoPanelProps) {
   const classic = variant === "classic";
-  const { snapshot, activeTake, notify, mediaStatus, refresh, scriptText, saveState } =
-    useStudio();
+  const {
+    snapshot,
+    activeTake,
+    notify,
+    mediaStatus,
+    refresh,
+    scriptText,
+    saveState,
+    setFps,
+  } = useStudio();
   const {
     fileName,
     url,
@@ -94,6 +104,9 @@ export function VideoPanel({
     audioTracks,
     autoScroll,
     hasMedia,
+    videoDetached,
+    detachVideo,
+    attachVideo,
     videoRef,
     openFile,
     openNative,
@@ -127,6 +140,7 @@ export function VideoPanel({
   } | null>(null);
   const [tcDraft, setTcDraft] = useState("00:00:00:00");
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [audioMode, setAudioMode] = useState<"audio1" | "audio2" | "stereo">("stereo");
 
   const fps = fpsValue(snapshot.fps);
   const tcOptions = { fps, dropFrame: snapshot.dropFrame };
@@ -219,6 +233,33 @@ export function VideoPanel({
     setCalibrationOpen(true);
   }, [hasMedia, notify]);
 
+  const applyAudioMode = useCallback(
+    (mode: "audio1" | "audio2" | "stereo") => {
+      setAudioMode(mode);
+      if (nativeMode) {
+        void mediaAudioTracks().then((tracks) => {
+          const ids = (tracks ?? [])
+            .map((track) => track.id)
+            .filter((id) => id >= 0);
+          if (ids.length >= 2 && mode !== "stereo") {
+            // Pistas separadas (VO / Soundtrack).
+            const trackId = ids[mode === "audio1" ? 0 : 1] ?? ids[0];
+            if (trackId !== undefined) void mediaSetAudioTrack(trackId);
+          } else {
+            // Una sola pista: aislar canal izquierdo/derecho o estéreo.
+            const channel = mode === "audio1" ? 3 : mode === "audio2" ? 4 : 1;
+            void mediaSetChannel(channel);
+            if (mode === "stereo" && ids[0] !== undefined) {
+              void mediaSetAudioTrack(ids[0]);
+            }
+          }
+        });
+      }
+      notify(mode === "stereo" ? "Audio estéreo" : `Audio ${mode === "audio1" ? "1" : "2"} aislado`);
+    },
+    [nativeMode, notify],
+  );
+
   const confirmCalibration = useCallback(
     (targetTc: string) => {
       if (!calibrateToTimecode(targetTc)) {
@@ -233,7 +274,7 @@ export function VideoPanel({
   // Vue de frames nativos de libVLC. El estado del reproductor vive en Rust y
   // en PlayerContext; este efecto solo pinta la superficie visible.
   useEffect(() => {
-    if (!nativeMode) return;
+    if (!nativeMode || videoDetached) return;
     let cancelled = false;
     let handle = 0;
     let last = 0;
@@ -264,7 +305,7 @@ export function VideoPanel({
       cancelled = true;
       window.cancelAnimationFrame(handle);
     };
-  }, [nativeMode, nativeState?.width, nativeState?.height]);
+  }, [nativeMode, nativeState?.width, nativeState?.height, videoDetached]);
 
   const captureTcIn = useCallback(() => {
     setLoopIn(progress);
@@ -304,19 +345,33 @@ export function VideoPanel({
       "8": "speed-normal",
       "9": "speed-up",
     };
+    const numpadKeys: Record<string, string> = {
+      Numpad1: "back-5",
+      Numpad2: "play",
+      Numpad3: "forward-5",
+      Numpad4: "back-5min",
+      Numpad5: "pause",
+      Numpad6: "forward-5min",
+      Numpad7: "speed-down",
+      Numpad8: "speed-normal",
+      Numpad9: "speed-up",
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing =
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
         target?.isContentEditable;
-      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
-      const action = transportKeys[event.key];
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // El teclado numérico actúa como mando remoto aunque el foco esté en el
+      // editor de guion; las teclas de la fila superior siguen escribiendo.
+      const action = numpadKeys[event.code] ?? (typing ? undefined : transportKeys[event.key]);
       if (action) {
         event.preventDefault();
         window.dispatchEvent(new CustomEvent<string>("pauta:mr2-transport", { detail: action }));
         return;
       }
+      if (typing) return;
       if (event.key.toLowerCase() === "w") {
         event.preventDefault();
         setShowWaveform((value) => {
@@ -373,7 +428,7 @@ export function VideoPanel({
           break;
         case "speed-down":
         case "speed-up": {
-          const rates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
+          const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
           const index = Math.max(0, rates.findIndex((value) => value >= rate));
           const nextRate =
             rates[
@@ -381,20 +436,11 @@ export function VideoPanel({
                 ? Math.max(0, index - 1)
                 : Math.min(rates.length - 1, index + 1)
             ] ?? 1;
-          const nextVolume = clamp(volume + (action === "speed-down" ? -0.05 : 0.05), 0, 1);
           setRate(nextRate);
-          setVolume(nextVolume);
-          if (nativeMode) {
-            void mediaSetRate(nextRate);
-            void mediaSetVolume(Math.round(nextVolume * 100));
-          } else if (videoRef.current) {
-            videoRef.current.playbackRate = nextRate;
-            videoRef.current.volume = nextVolume;
-          }
+          if (nativeMode) void mediaSetRate(nextRate);
+          else if (videoRef.current) videoRef.current.playbackRate = nextRate;
           notify(
-            `${action === "speed-down" ? "Ralentizar" : "Acelerar"} · ${nextRate}× · volumen ${Math.round(
-              nextVolume * 100,
-            )}%`,
+            `${action === "speed-down" ? "Ralentizar" : "Acelerar"} · ${nextRate}×`,
           );
           break;
         }
@@ -601,7 +647,26 @@ export function VideoPanel({
             ),
       )}
     >
-      {nativeMode ? (
+      {videoDetached ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[radial-gradient(circle_at_50%_40%,#1b2431,#05070a_70%)] text-center">
+          <Icon name="panel" size={30} className="text-brass/80" />
+          <div>
+            <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-2">
+              Vídeo en el segundo monitor
+            </div>
+            <div className="mt-1 text-[10px] text-ink-3">
+              El control por teclado sigue activo en esta ventana.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void attachVideo()}
+            className="rounded border border-brass/50 bg-brass/10 px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-brass hover:bg-brass/20"
+          >
+            Reacoplar vídeo
+          </button>
+        </div>
+      ) : nativeMode ? (
         <canvas
           ref={canvasRef}
           width={nativeState?.width ?? 640}
@@ -757,23 +822,48 @@ export function VideoPanel({
               >
                 {currentTc}
               </button>
-              <span className="font-mono text-[9px] tabular-nums text-[#718096]">
-                {snapshot.fps} fps{snapshot.dropFrame ? " · DF" : ""}
-              </span>
+              <FpsSelector
+                fps={snapshot.fps}
+                dropFrame={snapshot.dropFrame}
+                onChange={setFps}
+                variant="classic-chip"
+                placement="down"
+                className="pointer-events-auto"
+              />
             </div>
             {hasMedia && tcOffsetSource === "none" ? (
               <span className="mr2-status-chip mr2-status-chip-accent">
                 SIN TC EMBEBIDO · CALIBRAR
               </span>
-            ) : tcOffsetSource !== "none" ? (
+            ) : tcOffsetSource === "embedded" ? (
+              <span
+                className="mr2-status-chip mr2-status-chip-auto"
+                title={`Start TC embebido · offset ${tcOffsetFrames} frames`}
+              >
+                SINCRO AUTO (METADATOS) · {tcOffsetFrames >= 0 ? "+" : ""}
+                {tcOffsetFrames} f
+              </span>
+            ) : tcOffsetSource === "manual" ? (
               <span className="mr2-status-chip">
-                TC {tcOffsetSource === "embedded" ? "EMBEBIDO" : "MANUAL"} ·{" "}
-                {tcOffsetFrames >= 0 ? "+" : ""}
+                TC MANUAL · {tcOffsetFrames >= 0 ? "+" : ""}
                 {tcOffsetFrames} f
               </span>
             ) : null}
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              className={cx("mr2-status-wave", videoDetached && "is-on")}
+              onClick={() => (videoDetached ? void attachVideo() : void detachVideo())}
+              title={
+                videoDetached
+                  ? "Reacoplar el vídeo a la ventana principal"
+                  : "Desacoplar el vídeo al segundo monitor"
+              }
+            >
+              <Icon name="panel" size={11} />
+              <span>{videoDetached ? "REACOPLAR" : "2.º MONITOR"}</span>
+            </button>
             <button
               type="button"
               className={cx("mr2-status-wave", showWaveform && "is-on")}
@@ -817,9 +907,14 @@ export function VideoPanel({
           <span className="min-w-0 truncate text-[10px] text-ink-3">
             {fileName || "Sin archivo"}
           </span>
-          <span className="ml-auto rounded bg-surface-3 px-1.5 py-0.5 font-mono text-[9px] text-ink-3">
-            {snapshot.fps} fps{snapshot.dropFrame ? " DF" : ""}
-          </span>
+          <FpsSelector
+            fps={snapshot.fps}
+            dropFrame={snapshot.dropFrame}
+            onChange={setFps}
+            variant="panel"
+            placement="down"
+            className="ml-auto"
+          />
         </div>
       )}
 
@@ -919,6 +1014,16 @@ export function VideoPanel({
             counters={snapshot.counters}
             rolls={rolls}
             fps={snapshot.fps}
+            onFpsChange={setFps}
+            rate={rate}
+            onRateChange={(value) => {
+              setRate(value);
+              if (nativeMode) void mediaSetRate(value);
+              else if (videoRef.current) videoRef.current.playbackRate = value;
+              notify(`Velocidad ${value}×`);
+            }}
+            audioMode={audioMode}
+            onAudioMode={applyAudioMode}
             takeMode={takeMode}
             shortTcMinutes={shortTcMinutes}
             onToggleShortTc={onToggleShortTc}
@@ -999,6 +1104,23 @@ export function VideoPanel({
             >
               VLC
             </button>
+            <button
+              type="button"
+              className={[
+                "rounded border px-1.5 py-0.5 text-[9px]",
+                videoDetached
+                  ? "border-brass/50 bg-brass/10 text-brass"
+                  : "border-line text-ink-3 hover:border-brass/50 hover:text-brass",
+              ].join(" ")}
+              onClick={() => (videoDetached ? void attachVideo() : void detachVideo())}
+              title={
+                videoDetached
+                  ? "Reacoplar el vídeo a esta ventana"
+                  : "Desacoplar el vídeo al segundo monitor"
+              }
+            >
+              {videoDetached ? "Reacoplar" : "2.º monitor"}
+            </button>
             <span className="ml-auto pt-kbd">2</span>
           </div>
 
@@ -1064,12 +1186,19 @@ export function VideoPanel({
               <span className="rounded border border-warning/40 px-1 py-0.5 font-mono text-[8px] uppercase tracking-[0.08em] text-warning">
                 SIN TC EMBEBIDO · CALIBRAR
               </span>
-            ) : tcOffsetSource !== "none" ? (
+            ) : tcOffsetSource === "embedded" ? (
+              <span
+                className="rounded border border-success/40 bg-success/10 px-1 py-0.5 font-mono text-[8px] uppercase tracking-[0.06em] text-success"
+                title={`Start TC embebido · offset ${tcOffsetFrames} frames`}
+              >
+                SINCRO AUTO (METADATOS)
+              </span>
+            ) : tcOffsetSource === "manual" ? (
               <span
                 className="rounded border border-line px-1 py-0.5 font-mono text-[8px] text-ink-3"
-                title={`Offset ${tcOffsetFrames} frames · ${tcOffsetSource}`}
+                title={`Offset ${tcOffsetFrames} frames · manual`}
               >
-                TC {tcOffsetSource === "embedded" ? "EMB" : "MAN"} {tcOffsetFrames >= 0 ? "+" : ""}
+                TC MANUAL {tcOffsetFrames >= 0 ? "+" : ""}
                 {tcOffsetFrames} f
               </span>
             ) : null}
@@ -1220,7 +1349,7 @@ export function VideoPanel({
               className="pt-field h-7 flex-1 text-[10px]"
               aria-label="Velocidad de reproducción"
             >
-              {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4].map((value) => (
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => (
                 <option key={value} value={value}>
                   {value}×
                 </option>

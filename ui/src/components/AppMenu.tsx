@@ -30,6 +30,7 @@ interface AppMenuProps {
   onImportCnv: () => void;
   onBackups: () => void;
   onPautado: () => void;
+  onPautadoSmart: () => void;
   onPautadoCharacter: () => void;
   onTextTool: (action: "repair" | "remove-empty" | "strip-takes") => void;
   onExport: (
@@ -42,7 +43,8 @@ interface AppMenuProps {
       | "xlm"
       | "dubcard-bmp"
       | "agenda-pdf"
-      | "agenda-csv",
+      | "agenda-csv"
+      | "estadillo-txt",
   ) => void;
   onExportLegacy: () => void;
   onUndo: () => void;
@@ -76,6 +78,7 @@ export function AppMenu({
   onImportCnv,
   onBackups,
   onPautado,
+  onPautadoSmart,
   onPautadoCharacter,
   onTextTool,
   onExport,
@@ -167,6 +170,7 @@ export function AppMenu({
       label: "Comandos especiales",
       items: [
         { label: "Pautado automático adaptativo…", action: onPautado },
+        { label: "Pautado inteligente (8–10 líneas)…", action: onPautadoSmart },
         { label: "Pautado por personaje", action: onPautadoCharacter },
         { label: "", separator: true },
         { label: "Reparar / insertar asteriscos", action: () => onTextTool("repair") },
@@ -196,6 +200,8 @@ export function AppMenu({
         { label: "", separator: true },
         { label: "Convocatorias PDF…", action: () => onExport("agenda-pdf") },
         { label: "Convocatorias CSV…", action: () => onExport("agenda-csv") },
+        { label: "", separator: true },
+        { label: "Estadillo completo (.txt)…", action: () => onExport("estadillo-txt") },
       ],
     },
     {

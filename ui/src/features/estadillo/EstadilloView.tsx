@@ -22,10 +22,13 @@ const sections = [
 type Section = (typeof sections)[number];
 
 export function EstadilloView() {
-  const { snapshot, agendaPlan, notify, takeStates, buildExportRequest } = useStudio();
+  const { snapshot, agendaPlan, notify, takeStates, buildExportRequest, roomRate, setRoomRate } =
+    useStudio();
   const [section, setSection] = useState<Section>("Resumen");
   const { estadillo, counters, characters } = snapshot;
   const total = Math.max(1, estadillo.totalTakes);
+  const takesForEstimate = counters.effective || counters.takes;
+  const estimatedMinutes = Math.ceil((takesForEstimate * 60) / Math.max(1, roomRate));
 
   const kpis = useMemo(
     () => [
@@ -35,8 +38,14 @@ export function EstadilloView() {
       { label: "Pendientes", value: estadillo.totalPending, hint: "sin grabar", tone: "text-warning" },
       { label: "Personajes", value: counters.characters, hint: "distintos", tone: "text-ink-2" },
       { label: "Actores", value: estadillo.actors.length, hint: "en reparto", tone: "text-ink-2" },
+      {
+        label: "Tiempo estimado",
+        value: formatMinutes(estimatedMinutes),
+        hint: `${roomRate} takes/hora`,
+        tone: "text-info",
+      },
     ],
-    [counters, estadillo, snapshot.revisionPolicy],
+    [counters, estadillo, snapshot.revisionPolicy, estimatedMinutes, roomRate],
   );
 
   const exportCsv = () => {
@@ -109,6 +118,22 @@ export function EstadilloView() {
             <Icon name="download" size={12} />
             XLSX
           </button>
+          <button
+            type="button"
+            className="pt-button h-7 px-2"
+            onClick={() => {
+              if (!isTauri) {
+                notify("La exportación TXT está disponible en la app de escritorio");
+                return;
+              }
+              void exportSave(buildExportRequest("estadillo-txt")).then((dto) => {
+                if (dto) notify(`Estadillo TXT exportado · ${dto.path}`);
+              });
+            }}
+          >
+            <Icon name="download" size={12} />
+            TXT
+          </button>
           <button type="button" className="pt-button h-7 px-2" onClick={() => window.print()}>
             <Icon name="table" size={12} />
             Imprimir
@@ -116,12 +141,12 @@ export function EstadilloView() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 xl:grid-cols-7">
         {kpis.map((kpi) => (
           <div key={kpi.label} className="rounded-md border border-line bg-surface-2 p-2.5">
             <div className="pt-label">{kpi.label}</div>
             <div className={`mt-1 font-mono text-[22px] leading-none tabular-nums ${kpi.tone}`}>
-              {formatNumber(kpi.value)}
+              {typeof kpi.value === "number" ? formatNumber(kpi.value) : kpi.value}
             </div>
             <div className="mt-1 text-[9px] text-ink-3">{kpi.hint}</div>
           </div>
@@ -173,26 +198,37 @@ export function EstadilloView() {
 
           <aside className="flex flex-col gap-2 overflow-y-auto">
             <div className="rounded-md border border-line bg-surface-2 p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="pt-label">Tiempo estimado</span>
-                <span className="font-mono text-[9px] text-ink-3">{snapshot.settings.takesPerHour} tk/h</span>
+                <label className="flex items-center gap-1 font-mono text-[9px] text-ink-3">
+                  <input
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={roomRate}
+                    onChange={(event) => setRoomRate(Number(event.target.value))}
+                    className="h-6 w-14 rounded border border-line bg-surface-1 px-1 text-right text-[10px] text-ink focus:border-brass focus:outline-none"
+                    aria-label="Takes por hora de sala"
+                  />
+                  tk/h
+                </label>
               </div>
               <div className="mt-2 space-y-2">
                 <div>
                   <div className="flex items-baseline justify-between">
                     <span className="text-[10px] text-ink-2">Sala normal</span>
                     <span className="font-mono text-[15px] text-brass">
-                      {formatMinutes(estadillo.normal?.minutes)}
+                      {formatMinutes(estimatedMinutes)}
                     </span>
                   </div>
                   <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-4">
                     <div
                       className="h-full rounded-full bg-brass"
-                      style={{ width: `${Math.min(100, percent(estadillo.normal?.minutes ?? 0, 780))}%` }}
+                      style={{ width: `${Math.min(100, percent(estimatedMinutes, 780))}%` }}
                     />
                   </div>
                   <div className="mt-1 text-[9px] text-ink-3">
-                    {estadillo.totalTakes} takes / {snapshot.settings.takesPerHour} por hora
+                    {takesForEstimate} takes / {roomRate} por hora
                   </div>
                 </div>
                 <div>
@@ -335,6 +371,7 @@ export function EstadilloView() {
             <th className="border-b border-line px-3 py-2 font-medium">Actor</th>
             <th className="border-b border-line px-3 py-2 font-medium">Personajes</th>
             <th className="border-b border-line px-3 py-2 text-right font-medium">Takes</th>
+            <th className="border-b border-line px-3 py-2 text-right font-medium">Líneas</th>
             <th className="border-b border-line px-3 py-2 text-right font-medium">%</th>
           </tr>
         </thead>
@@ -344,6 +381,7 @@ export function EstadilloView() {
               <td className="px-3 py-2 font-medium text-ink">{actor.actor}</td>
               <td className="px-3 py-2 text-ink-2">{actor.characters.join(" · ")}</td>
               <td className="px-3 py-2 text-right font-mono text-brass">{actor.takes}</td>
+              <td className="px-3 py-2 text-right font-mono text-ink-2">{actor.lines}</td>
               <td className="px-3 py-2 text-right font-mono text-ink-3">{percent(actor.takes, total)}%</td>
             </tr>
           ))}
@@ -361,12 +399,14 @@ export function EstadilloView() {
             <th className="border-b border-line px-3 py-2 font-medium">Nombre</th>
             <th className="border-b border-line px-3 py-2 font-medium">Leyenda</th>
             <th className="border-b border-line px-3 py-2 font-medium">Personajes</th>
+            <th className="border-b border-line px-3 py-2 font-medium">Takes detallados</th>
             <th className="border-b border-line px-3 py-2 text-right font-medium">Takes</th>
           </tr>
         </thead>
         <tbody>
           {effectiveColors.map((color) => {
             const meta = chartColorMeta(color.color);
+            const detail = color.takeKeys;
             return (
               <tr key={color.color ?? "sin-color"} className="border-b border-line/60 last:border-0 hover:bg-surface-2">
                 <td className="px-3 py-2">
@@ -385,6 +425,9 @@ export function EstadilloView() {
                 </td>
                 <td className="px-3 py-2 text-ink-2">{color.label?.trim() || "—"}</td>
                 <td className="px-3 py-2 text-ink-2">{color.characters.join(" · ")}</td>
+                <td className="px-3 py-2 font-mono text-[9px] text-ink-3">
+                  {detail.length ? detail.join(", ") : "—"}
+                </td>
                 <td className="px-3 py-2 text-right font-mono text-brass">{color.takes}</td>
               </tr>
             );
@@ -425,7 +468,16 @@ export function EstadilloView() {
       <div className="p-4">
         <div className="grid gap-3 sm:grid-cols-2">
           {[
-            { title: "Sala normal", estimate: estadillo.normal, tone: "text-brass", detail: `${snapshot.settings.takesPerHour} takes/hora` },
+            {
+              title: "Sala normal",
+              estimate: {
+                takes: takesForEstimate,
+                takesPerHour: roomRate,
+                minutes: estimatedMinutes,
+              },
+              tone: "text-brass",
+              detail: `${roomRate} takes/hora`,
+            },
             { title: "Banda aparte", estimate: estadillo.bandaAparte, tone: "text-info", detail: `${snapshot.settings.takesPerHourBandaAparte} takes/hora` },
           ].map((item) => (
             <div key={item.title} className="rounded-md border border-line bg-surface-2 p-3">

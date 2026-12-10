@@ -7,10 +7,10 @@ use std::fs;
 
 use pauta_core::{
     adaptive_breakdown, breakdown_by_character, export_convocatorias_csv, export_dubcard_bmp,
-    export_pdf_atril, export_pdf_lines, export_rtf, export_srt, export_xlm_estadillo,
+    export_pdf_atril, export_pdf_lines, export_rtf, export_srt_auto, export_xlm_estadillo,
     export_xlm_graph, export_xlm_subtitles, export_xlsx,
     import_docx_bytes, import_srt_bytes, parse_script, remove_empty_lines, repair_characters,
-    repautar, strip_take_headers, write_csv, BreakdownConfig, CastIndex, CsvOptions,
+    repautar, smart_breakdown, strip_take_headers, write_csv, BreakdownConfig, CastIndex, CsvOptions,
     DocxImportOptions, DubCard, DubCardBmpOptions, Estadillo, LegacySettings, ParseOptions,
     PdfOptions, PdfPageSize, Script, ScriptStats, SrtExportOptions, SrtImportOptions, SrtLanguage,
     XlsxProjectInfo,
@@ -29,7 +29,7 @@ pub struct BreakdownRequest {
     pub tolerant: bool,
     pub long_line_threshold: usize,
     pub short_line_threshold: usize,
-    /// `adaptive`, `character` o `repautar`.
+    /// `adaptive`, `smart`, `character` o `repautar`.
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
@@ -71,6 +71,7 @@ pub fn breakdown_preview(request: BreakdownRequest) -> Result<BreakdownDto, Stri
     let config = request.config();
     let result = match request.mode.as_deref().unwrap_or("adaptive") {
         "character" => breakdown_by_character(&request.text),
+        "smart" => smart_breakdown(&request.text, &config),
         "repautar" => repautar(
             &request.text,
             request.start_line.unwrap_or(0),
@@ -376,6 +377,7 @@ pub fn export_save(request: ExportRequest) -> Result<Option<ExportDto>, String> 
         "dubcard-bmp" => ("bmp", "DubCard BMP"),
         "agenda-pdf" => ("pdf", "Convocatorias PDF"),
         "agenda-csv" => ("csv", "Convocatorias CSV"),
+        "estadillo-txt" => ("txt", "Estadillo de texto"),
         other => return Err(format!("formato de exportación desconocido: {other}")),
     };
     let file_name = format!("{} - {}.{}", sanitize(&request.title), label(&request.format), extension);
@@ -467,9 +469,19 @@ fn build_export(request: &ExportRequest, prepared: &Prepared) -> Result<Vec<u8>,
                 include_translation: request.include_translation.unwrap_or(true),
                 ..SrtExportOptions::default()
             };
-            export_srt(&prepared.script, &options)
+            export_srt_auto(&prepared.script, &options)
                 .map(|text| text.into_bytes())
                 .map_err(|error| error.to_string())
+        }
+        "estadillo-txt" => {
+            let estadillo = Estadillo::from_script_with_colors(
+                &prepared.script,
+                &prepared.cast,
+                &prepared.settings,
+                &request.cell_colors,
+                &request.color_labels,
+            );
+            Ok(estadillo.to_text().into_bytes())
         }
         "rtf" => Ok(export_rtf(&prepared.script).into_bytes()),
         "xlm" => {
@@ -615,6 +627,7 @@ fn label(format: &str) -> &'static str {
         "dubcard-bmp" => "DUBCARD",
         "agenda-pdf" => "CONVOCATORIAS",
         "agenda-csv" => "CONVOCATORIAS",
+        "estadillo-txt" => "ESTADILLO",
         _ => "EXPORT",
     }
 }

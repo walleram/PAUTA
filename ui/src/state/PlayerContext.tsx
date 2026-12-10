@@ -18,13 +18,14 @@ import {
   mediaPeaks,
   mediaPickFile,
   mediaPlayPause,
-  mediaProbeTimecode,
+  mediaProbeMetadata,
   mediaSeekTime,
   mediaState,
   type AudioTrackDto,
   type MediaStateDto,
 } from "../lib/ipc";
 import {
+  formatFpsLabel,
   framesToSeconds,
   framesToTimecode,
   fpsValue,
@@ -105,6 +106,10 @@ export interface PlayerContextValue {
   followCursor: boolean;
   autoScroll: boolean;
   hasMedia: boolean;
+  /** `true` cuando el vídeo se muestra en una ventana de segundo monitor. */
+  videoDetached: boolean;
+  detachVideo: () => Promise<boolean>;
+  attachVideo: () => Promise<void>;
   videoRef: MutableRefObject<HTMLVideoElement | null>;
   openFile: (file: File) => Promise<void>;
   openNative: (path?: string) => Promise<boolean>;
@@ -131,6 +136,7 @@ export interface PlayerContextValue {
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
+const SECONDARY_WINDOW_LABEL = "video-secondary";
 
 function initialFollowCursor(): boolean {
   if (typeof localStorage === "undefined") return true;
@@ -148,8 +154,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     notify,
     tcOffsetFrames,
     tcOffsetSource,
-    applyDetectedTimecode,
+    applyVideoMetadata,
     setTimecodeOffset,
+    setFps,
   } = useStudio();
   const [fileName, setFileName] = useState("");
   const [url, setUrlState] = useState<string | null>(null);
@@ -167,6 +174,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [decoding, setDecoding] = useState(false);
   const [nativeState, setNativeState] = useState<MediaStateDto | null>(null);
   const [audioTracks, setAudioTracks] = useState<AudioTrackDto[]>([]);
+  const [videoDetached, setVideoDetached] = useState(false);
   const [followCursor, setFollowCursorState] = useState(initialFollowCursor);
   const [autoScroll, setAutoScrollState] = useState(initialAutoScroll);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -180,6 +188,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // vista/layout sin depender del render actual.
   const urlRef = useRef<string | null>(null);
   const nativeRef = useRef(false);
+  const fallbackFpsRef = useRef(false);
   const durationRef = useRef(0);
   const loopRef = useRef<{ in: number | undefined; out: number | undefined }>({
     in: undefined,
@@ -225,50 +234,66 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   /**
-   * Pregunta a Rust por el Start TC del contenedor y lo aplica al proyecto.
-   * `ffprobe` cubre MOV/MP4/MXF; la pista `tmcd` se lee nativamente como
-   * respaldo. Sin metadato se deja el offset a 0 y la UI muestra «CALIBRAR».
+   * Pregunta a Rust por FPS y Start TC del contenedor y los aplica al proyecto.
+   * `ffprobe` cubre MOV/MP4/MXF; el lector nativo de átomos MP4/MOV calcula el
+   * FPS desde `stts` y la pista `tmcd` como respaldo. Sin metadato se deja el
+   * offset a 0 y la UI muestra «CALIBRAR».
    */
-  const detectStartTc = useCallback(
+  const detectMediaMetadata = useCallback(
     async (path: string) => {
       if (!path) {
-        applyDetectedTimecode("", null);
+        applyVideoMetadata({
+          path: "",
+          fps: null,
+          startTc: null,
+          startFrames: null,
+        });
         return;
       }
-      const probe = await mediaProbeTimecode(path);
-      if (!probe || (probe.timecode === null && probe.frames === null)) {
-        applyDetectedTimecode(path, null);
+      const probe = await mediaProbeMetadata(path);
+      if (!probe) {
+        applyVideoMetadata({
+          path,
+          fps: null,
+          startTc: null,
+          startFrames: null,
+        });
         notify("SIN TC EMBEBIDO · CALIBRAR con Syncro / TC");
         return;
       }
-      const options = {
-        fps: fpsValue(snapshotRef.current.fps),
-        dropFrame: probe.dropFrame || snapshotRef.current.dropFrame,
-      };
-      let frames =
-        probe.frames !== null
-          ? probe.frames
-          : timecodeToFrames(probe.timecode ?? undefined, options);
-      // La pista `tmcd` guarda frames en su propio framerate. Si el proyecto
-      // trabaja a otro nominal, se conserva el tiempo real del Start TC.
-      const sourceFps = probe.frameRate ?? options.fps;
-      if (
-        probe.frames !== null &&
-        sourceFps > 0 &&
-        Math.abs(sourceFps - options.fps) > 0.01
-      ) {
-        frames = Math.round((frames / sourceFps) * options.fps);
+      const detectedFps = probe.fps === null ? null : formatFpsLabel(probe.fps);
+      const start = probe.startTimecode;
+      const startTc =
+        start.timecode ??
+        (start.frames !== null && start.frameRate !== null
+          ? framesToTimecode(start.frames, {
+              fps: start.frameRate,
+              dropFrame: start.dropFrame,
+            })
+          : null);
+      applyVideoMetadata({
+        path,
+        fps: detectedFps,
+        startTc,
+        startFrames: start.frames,
+        dropFrame: start.source === "none" ? undefined : start.dropFrame,
+      });
+      if (detectedFps && startTc) {
+        notify(`FPS ${detectedFps} · Start TC ${startTc} · SINCRO AUTO (METADATOS)`);
+      } else if (detectedFps) {
+        notify(`FPS detectado: ${detectedFps} · sin Start TC embebido`);
+      } else if (startTc) {
+        notify(`Start TC detectado: ${startTc} · offset aplicado`);
+      } else {
+        notify("SIN TC EMBEBIDO · CALIBRAR con Syncro / TC");
       }
-      applyDetectedTimecode(path, frames);
-      notify(
-        `Start TC detectado: ${probe.timecode ?? framesToTimecode(frames, options)} · offset aplicado`,
-      );
     },
-    [applyDetectedTimecode, notify],
+    [applyVideoMetadata, notify],
   );
 
   const openFile = useCallback(
     async (file: File) => {
+      fallbackFpsRef.current = false;
       if (nativeRef.current) {
         await mediaClose();
         setNativeMode(false);
@@ -288,9 +313,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setDecoding(true);
       const path = resolveFilePath(file);
       if (path) {
-        void detectStartTc(path);
+        void detectMediaMetadata(path);
       } else {
-        applyDetectedTimecode("", null);
+        applyVideoMetadata({
+          path: "",
+          fps: null,
+          startTc: null,
+          startFrames: null,
+        });
       }
       const nextPeaks = await computePeaks(file);
       setPeaks(nextPeaks ?? []);
@@ -301,7 +331,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           : `Vídeo cargado: ${file.name} · peaks no disponibles`,
       );
     },
-    [applyDetectedTimecode, detectStartTc, installUrl, notify, setNativeMode],
+    [applyVideoMetadata, detectMediaMetadata, installUrl, notify, setNativeMode],
   );
 
   const applyNativeState = useCallback((state: MediaStateDto) => {
@@ -322,6 +352,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       const path = explicitPath ?? (await mediaPickFile());
       if (!path) return false;
+      fallbackFpsRef.current = false;
       const state = await mediaOpen(path);
       if (!state || !state.open) {
         notify("No se pudo abrir el vídeo con libVLC; revisa la instalación de VLC");
@@ -345,14 +376,85 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
       });
       void mediaAudioTracks().then((tracks) => setAudioTracks(tracks ?? []));
-      void detectStartTc(path);
+      void detectMediaMetadata(path);
       notify(`Vídeo abierto con VLC: ${path.split(/[\\/]/).pop() || path}`);
       return true;
     },
-    [applyNativeState, detectStartTc, installUrl, notify, setNativeMode],
+    [applyNativeState, detectMediaMetadata, installUrl, notify, setNativeMode],
   );
 
+  const detachVideo = useCallback(async () => {
+    if (!isTauri) {
+      notify("El segundo monitor requiere la app de escritorio");
+      return false;
+    }
+    if (!nativeRef.current) {
+      notify("Abre el vídeo con el motor VLC para usar el segundo monitor");
+      return false;
+    }
+    try {
+      const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+      const existing = await WebviewWindow.getByLabel(SECONDARY_WINDOW_LABEL);
+      if (existing) {
+        await existing.show();
+        setVideoDetached(true);
+        return true;
+      }
+      const secondary = new WebviewWindow(SECONDARY_WINDOW_LABEL, {
+        url: "index.html?secondary=1",
+        title: "PAU·TA · Segundo monitor",
+        width: 1280,
+        height: 720,
+        minWidth: 640,
+        minHeight: 360,
+        resizable: true,
+        focus: false,
+        backgroundColor: "#000000",
+      });
+      await new Promise<void>((resolve, reject) => {
+        void secondary.once("tauri://created", () => resolve());
+        void secondary.once("tauri://error", (error) => reject(error));
+      });
+      setVideoDetached(true);
+      notify("Vídeo desacoplado al segundo monitor");
+      return true;
+    } catch (error) {
+      console.warn("[PAU◉TA] no se pudo abrir el segundo monitor", error);
+      notify("No se pudo abrir el segundo monitor");
+      return false;
+    }
+  }, [notify]);
+
+  const attachVideo = useCallback(async () => {
+    if (isTauri) {
+      try {
+        const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+        const secondary = await WebviewWindow.getByLabel(SECONDARY_WINDOW_LABEL);
+        if (secondary) await secondary.close();
+      } catch (error) {
+        console.warn("[PAU◉TA] no se pudo cerrar el segundo monitor", error);
+      }
+    }
+    setVideoDetached(false);
+    notify("Vídeo reacoplado a la ventana principal");
+  }, [notify]);
+
+  useEffect(() => {
+    if (!isTauri || !videoDetached) return;
+    const timer = window.setInterval(() => {
+      void import("@tauri-apps/api/webviewWindow")
+        .then(({ WebviewWindow }) =>
+          WebviewWindow.getByLabel(SECONDARY_WINDOW_LABEL).then((secondary) => {
+            if (!secondary) setVideoDetached(false);
+          }),
+        )
+        .catch(() => undefined);
+    }, 1_500);
+    return () => window.clearInterval(timer);
+  }, [videoDetached]);
+
   const close = useCallback(async () => {
+    fallbackFpsRef.current = false;
     if (nativeRef.current) {
       await mediaClose();
     }
@@ -422,6 +524,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
   }, [nativeMode]);
 
+  // Fallback: si ffprobe y los átomos no dan FPS, libVLC lo expone cuando
+  // arranca el vídeo. Evita una sola aplicación por archivo.
+  useEffect(() => {
+    if (!nativeMode || fallbackFpsRef.current) return;
+    const detected = nativeState?.fps ?? 0;
+    const standard = [24000 / 1001, 24, 25, 30000 / 1001, 30, 50, 60000 / 1001, 60].find(
+      (candidate) => Math.abs(candidate - detected) < 0.01,
+    );
+    if (!standard) return;
+    fallbackFpsRef.current = true;
+    const label = formatFpsLabel(standard);
+    if (Math.abs(fpsValue(snapshotRef.current.fps) - fpsValue(label)) > 0.01) {
+      setFps(label);
+      notify(`FPS desde libVLC: ${label}`);
+    }
+  }, [nativeMode, nativeState?.fps, notify, setFps]);
+
   const seekSeconds = useCallback((seconds: number) => {
     const hasUrl = Boolean(urlRef.current);
     if (!nativeRef.current && !hasUrl) return false;
@@ -476,7 +595,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       setPlaying(false);
       setCurrentTime(exactTime);
-      setTimecodeOffset(offset, "manual", nativeRef.current ? nativePath : "");
+      setTimecodeOffset(offset, "manual", nativeRef.current ? nativePath : "", {
+        tc: targetTc,
+        seconds: exactTime,
+      });
       return true;
     },
     [currentTime, nativePath, playing, setCurrentTime, setPlaying, setTimecodeOffset],
@@ -555,6 +677,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     followCursor,
     autoScroll,
     hasMedia: nativeMode || Boolean(url),
+    videoDetached,
+    detachVideo,
+    attachVideo,
     videoRef,
     openFile,
     openNative,

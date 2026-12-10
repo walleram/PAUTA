@@ -3,6 +3,18 @@ export interface TimecodeOptions {
   dropFrame: boolean;
 }
 
+/** Estándares de doblaje admitidos por el selector de FPS. */
+export const STANDARD_FPS = [
+  "23.976",
+  "24",
+  "25",
+  "29.97",
+  "30",
+  "50",
+  "59.94",
+  "60",
+] as const;
+
 export function fpsValue(raw: string | number | undefined): number {
   if (typeof raw === "number") return raw;
   if (!raw) return 25;
@@ -10,13 +22,51 @@ export function fpsValue(raw: string | number | undefined): number {
   return Number.isFinite(value) && value > 0 ? value : 25;
 }
 
+/** Etiqueta canónica: 24000/1001 → 23.976, 30000/1001 → 29.97… */
+export function formatFpsLabel(raw: string | number | undefined): string {
+  const value = fpsValue(raw);
+  if (Math.abs(value - 24000 / 1001) < 0.001) return "23.976";
+  if (Math.abs(value - 30000 / 1001) < 0.001) return "29.97";
+  if (Math.abs(value - 60000 / 1001) < 0.001) return "59.94";
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
+}
+
+/** Normaliza la entrada manual del selector de FPS. */
+export function normalizeFpsInput(raw: string): string | null {
+  const input = raw.trim().replace(",", ".");
+  if (!input) return null;
+  const value = Number.parseFloat(input);
+  if (!Number.isFinite(value) || value < 1 || value > 240) return null;
+  const candidates = [
+    24000 / 1001,
+    24,
+    25,
+    30000 / 1001,
+    30,
+    50,
+    60000 / 1001,
+    60,
+  ];
+  const standard = candidates.find((candidate) => Math.abs(candidate - value) < 0.01);
+  return formatFpsLabel(standard ?? value);
+}
+
 function nominalFps(fps: number): number {
   return Math.round(fps);
 }
 
-/** Fotogramas reales por segundo (23.976, 29.97… se usan sin redondear). */
+/**
+ * Fotogramas reales por segundo.
+ *
+ * Las bases NTSC se usan como fracción exacta (`24000/1001`, `30000/1001`,
+ * `60000/1001`) para que `segundos ↔ frames` no acumule deriva.
+ */
 export function realFps(fps: number): number {
-  return Number.isFinite(fps) && fps > 0 ? fps : 25;
+  if (!Number.isFinite(fps) || fps <= 0) return 25;
+  if (Math.abs(fps - 24000 / 1001) < 0.01) return 24000 / 1001;
+  if (Math.abs(fps - 30000 / 1001) < 0.01) return 30000 / 1001;
+  if (Math.abs(fps - 60000 / 1001) < 0.01) return 60000 / 1001;
+  return fps;
 }
 
 /** Comprueba si el texto tiene forma de timecode completo (`HH:MM:SS[:FF]`). */

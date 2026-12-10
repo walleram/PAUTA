@@ -25,12 +25,13 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
     removeAssignment,
     notify,
     totalTakes,
+    roomRate,
   } = useStudio();
   const [activeId, setActiveId] = useState(agenda[0]?.id ?? "");
   const [pendingActor, setPendingActor] = useState<string | null>(null);
   const [takesDraft, setTakesDraft] = useState("1");
   const [startDraft, setStartDraft] = useState("08:30");
-  const [rateDraft, setRateDraft] = useState("10");
+  const [rateDraft, setRateDraft] = useState("15");
 
   useEffect(() => {
     if (!agenda.some((convocation) => convocation.id === activeId)) {
@@ -60,13 +61,25 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
           )
           .at(0);
         const takes = snapshot.dubCardActors.find((item) => item.actor === actor)?.takes ?? 0;
-        return { actor, characters, assignment, takes };
+        const color =
+          cast.find((member) => member.actor === actor && member.color)?.color ?? null;
+        return { actor, characters, assignment, takes, color };
       }),
     [actors, agenda, cast, snapshot.dubCardActors],
   );
 
   const activeConflicts = activePlan?.assignments.filter((assignment) => assignment.status === "conflict") ?? [];
   const remaining = agendaPlan.remainingTakes;
+  const estimateMinutes = (assignments: Array<{ takes: number; takesPerHour?: number }>) =>
+    assignments.reduce(
+      (sum, assignment) =>
+        sum +
+        Math.ceil(
+          (assignment.takes * 60) /
+            Math.max(1, assignment.takesPerHour || roomRate),
+        ),
+      0,
+    );
 
   const beginAssign = (actor: string) => {
     if (actorInfo.find((item) => item.actor === actor)?.assignment) {
@@ -77,14 +90,14 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
     setPendingActor(actor);
     setTakesDraft(String(Math.max(1, takes)));
     setStartDraft(active?.shift === "Tarde" ? "15:30" : "08:30");
-    setRateDraft(String(snapshot.settings.takesPerHour));
+    setRateDraft(String(roomRate));
   };
 
   const confirmAssign = () => {
     if (!active || !pendingActor) return;
     const takes = Math.max(1, Number(takesDraft) || 1);
     const startMinute = clockToMinutes(startDraft);
-    const rate = Math.max(1, Number(rateDraft) || snapshot.settings.takesPerHour);
+    const rate = Math.max(1, Number(rateDraft) || roomRate);
     const characters = cast
       .filter((member) => member.actor === pendingActor)
       .map((member) => member.character);
@@ -180,7 +193,23 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
                   <span>{convocation.technician}</span>
                   <span className="ml-auto font-mono">
                     {convocation.assignments.reduce((sum, item) => sum + item.takes, 0)} tk
+                    {" · ~"}
+                    {estimateMinutes(convocation.assignments)}m
                   </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-0.5">
+                  {convocation.assignments.map((assignment) => (
+                    <span
+                      key={assignment.actor}
+                      className="h-1.5 w-3 rounded-[1px] border border-black/20"
+                      style={{
+                        background:
+                          actorInfo.find((item) => item.actor === assignment.actor)?.color ??
+                          "#64748b",
+                      }}
+                      title={assignment.actor}
+                    />
+                  ))}
                 </div>
               </button>
             );
@@ -195,6 +224,7 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
             <div className="pt-label mb-1.5">Actores</div>
             {actorInfo.map((item) => {
               const status = item.assignment ? "asignado" : "libre";
+              const rate = item.assignment?.assignment.takesPerHour || roomRate;
               return (
                 <button
                   key={item.actor}
@@ -208,9 +238,15 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
                   ].join(" ")}
                   title={item.assignment ? `${item.assignment.convocation.date} · ${item.assignment.convocation.room}` : `Asignar ${item.actor}`}
                 >
-                  <span className={`h-1.5 w-1.5 rounded-full ${item.assignment ? "bg-warning" : "bg-success"}`} />
+                  <span
+                    className="h-2 w-2 rounded-full border border-black/25"
+                    style={{ background: item.color ?? (item.assignment ? "#f59e0b" : "#22c55e") }}
+                    title={item.color ? "Color de reparto" : item.assignment ? "Asignado" : "Libre"}
+                  />
                   <span className="min-w-0 flex-1 truncate">{item.actor}</span>
-                  <span className="font-mono text-[9px] text-ink-3">{item.takes} tk</span>
+                  <span className="font-mono text-[9px] text-ink-3">
+                    {item.takes} tk · ~{Math.ceil((item.takes * 60) / Math.max(1, rate))}m
+                  </span>
                   <span className={`text-[8px] ${item.assignment ? "text-warning" : "text-success"}`}>{status}</span>
                 </button>
               );
@@ -372,7 +408,19 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
                             assignment.status === "conflict" ? "bg-danger/5" : "hover:bg-surface-3/60",
                           ].join(" ")}
                         >
-                          <td className="px-3 py-2 font-medium text-ink">{assignment.actor}</td>
+                          <td className="px-3 py-2 font-medium text-ink">
+                            <span className="flex items-center gap-2">
+                              <span
+                                className="h-2 w-2 rounded-full border border-black/25"
+                                style={{
+                                  background:
+                                    actorInfo.find((item) => item.actor === assignment.actor)?.color ??
+                                    "#64748b",
+                                }}
+                              />
+                              {assignment.actor}
+                            </span>
+                          </td>
                           <td className="px-3 py-2 text-ink-2">{assignment.characters.join(" · ")}</td>
                           <td className="px-3 py-2 text-right font-mono tabular-nums text-ink">{assignment.takes}</td>
                           <td className="px-3 py-2 text-right font-mono tabular-nums text-ink-2">
@@ -428,7 +476,10 @@ export function ConvocatoriasView({ onOpenDubCard }: ConvocatoriasViewProps) {
                     </div>
                     <div className="mt-2 flex justify-between text-[9px] text-ink-3">
                       <span>{activePlan?.assignments.length ? minutesToClock(Math.min(...activePlan.assignments.map((item) => item.startMinute))) : "—"}</span>
-                      <span>{formatClock(activePlan?.endMinute ?? undefined)}</span>
+                      <span>
+                        {formatClock(activePlan?.endMinute ?? undefined)} · ~
+                        {estimateMinutes(activePlan?.assignments ?? [])} min
+                      </span>
                     </div>
                   </div>
 

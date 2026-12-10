@@ -148,6 +148,7 @@ pub struct EstadilloRowDto {
 pub struct ActorTotalDto {
     pub actor: String,
     pub takes: u32,
+    pub lines: u32,
     pub characters: Vec<String>,
 }
 
@@ -157,6 +158,7 @@ pub struct ColorTotalDto {
     pub color: Option<String>,
     pub label: Option<String>,
     pub takes: u32,
+    pub take_keys: Vec<String>,
     pub characters: Vec<String>,
 }
 
@@ -645,6 +647,7 @@ fn estadillo_dto(estadillo: &Estadillo) -> EstadilloDto {
                     .clone()
                     .unwrap_or_else(|| "Sin asignar".to_owned()),
                 takes: actor.takes,
+                lines: actor.lines,
                 characters: actor.characters.clone(),
             })
             .collect(),
@@ -655,6 +658,7 @@ fn estadillo_dto(estadillo: &Estadillo) -> EstadilloDto {
                 color: color.color.clone(),
                 label: color.label.clone(),
                 takes: color.takes,
+                take_keys: color.take_keys.clone(),
                 characters: color.characters.clone(),
             })
             .collect(),

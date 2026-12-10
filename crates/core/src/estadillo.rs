@@ -37,6 +37,8 @@ pub struct ActorTotal {
     pub actor: Option<String>,
     /// Takes sumados.
     pub takes: u32,
+    /// Líneas de diálogo sumadas.
+    pub lines: u32,
     /// Personajes del actor.
     pub characters: Vec<String>,
 }
@@ -50,6 +52,8 @@ pub struct ColorTotal {
     pub label: Option<String>,
     /// Takes sumados.
     pub takes: u32,
+    /// Claves de take con ese color efectivo.
+    pub take_keys: Vec<String>,
     /// Personajes con ese color.
     pub characters: Vec<String>,
 }
@@ -171,11 +175,7 @@ impl Estadillo {
         let banda_aparte =
             TimeEstimate::from_takes(total_takes, settings.takes_per_hour_banda_aparte());
 
-        let colors = if cell_colors.is_empty() {
-            color_totals(&rows, color_labels)
-        } else {
-            effective_color_totals(script, &rows, cast, cell_colors, color_labels)
-        };
+        let colors = effective_color_totals(script, &rows, cast, cell_colors, color_labels);
 
         Self {
             actors: actor_totals(&rows),
@@ -205,6 +205,84 @@ impl Estadillo {
             .filter(|row| row.actor.as_deref() == Some(actor))
             .collect()
     }
+
+    /// Informe completo en texto plano (secciones 1-5 del Estadillo).
+    pub fn to_text(&self) -> String {
+        let mut output = String::new();
+        output.push_str("ESTADILLO DE PRODUCCION\r\n");
+        output.push_str(&format!(
+            "Takes totales: {}\tPendientes: {}\r\n",
+            self.total_takes(),
+            self.total_pending()
+        ));
+        if let Some(normal) = &self.normal {
+            output.push_str(&format!(
+                "Tiempo estimado sala normal: {} min ({} takes/hora)\r\n",
+                normal.minutes, normal.takes_per_hour
+            ));
+        }
+        output.push_str("\r\n1. RECUENTO DE TAKES POR COLORES / CONVOCATORIAS\r\n");
+        output.push_str("Color\tLeyenda\tTakes\tTakes detallados\tPersonajes\r\n");
+        for color in &self.colors {
+            output.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\r\n",
+                color.color.as_deref().unwrap_or("Sin color"),
+                color.label.as_deref().unwrap_or(""),
+                color.takes,
+                color.take_keys.join(" "),
+                color.characters.join(", ")
+            ));
+        }
+        output.push_str("\r\n2. RECUENTO DE TAKES POR PERSONAJE\r\n");
+        output.push_str("Personaje\tActor\tTakes\tPendientes\tLineas\tRollos\r\n");
+        for row in &self.rows {
+            output.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\r\n",
+                row.character,
+                row.actor.as_deref().unwrap_or("Sin asignar"),
+                row.takes,
+                row.pending,
+                row.lines,
+                row.rolls
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+        }
+        output.push_str("\r\n3. RECUENTO DE TAKES POR ACTOR\r\n");
+        output.push_str("Actor\tTakes\tLineas\tPersonajes\r\n");
+        for actor in &self.actors {
+            output.push_str(&format!(
+                "{}\t{}\t{}\t{}\r\n",
+                actor.actor.as_deref().unwrap_or("Sin asignar"),
+                actor.takes,
+                actor.lines,
+                actor.characters.join(", ")
+            ));
+        }
+        output.push_str("\r\n4. RECUENTO DE TAKES POR ROLLOS / BOBINAS\r\n");
+        output.push_str("Rollo\tTakes\tPersonajes\r\n");
+        for roll in &self.rolls {
+            output.push_str(&format!(
+                "{}\t{}\t{}\r\n",
+                roll.roll,
+                roll.takes,
+                roll.characters.join(", ")
+            ));
+        }
+        output.push_str("\r\n5. RECUENTO DE LINEAS POR ACTOR Y PERSONAJE\r\n");
+        output.push_str("Actor\tPersonaje\tLineas\r\n");
+        for row in &self.rows {
+            output.push_str(&format!(
+                "{}\t{}\t{}\r\n",
+                row.actor.as_deref().unwrap_or("Sin asignar"),
+                row.character,
+                row.lines
+            ));
+        }
+        output
+    }
 }
 
 fn saturating_u32(value: usize) -> u32 {
@@ -226,17 +304,19 @@ fn rolls_for(script: &Script, character: &str) -> Vec<u32> {
 }
 
 fn actor_totals(rows: &[EstadilloRow]) -> Vec<ActorTotal> {
-    let mut grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)> = BTreeMap::new();
+    let mut grouped: BTreeMap<Option<String>, (u32, u32, BTreeSet<String>)> = BTreeMap::new();
     for row in rows {
         let entry = grouped.entry(row.actor.clone()).or_default();
         entry.0 += row.takes;
-        entry.1.insert(row.character.clone());
+        entry.1 += row.lines;
+        entry.2.insert(row.character.clone());
     }
     let mut totals: Vec<ActorTotal> = grouped
         .into_iter()
-        .map(|(actor, (takes, characters))| ActorTotal {
+        .map(|(actor, (takes, lines, characters))| ActorTotal {
             actor,
             takes,
+            lines,
             characters: characters.into_iter().collect(),
         })
         .collect();
@@ -249,19 +329,6 @@ fn actor_totals(rows: &[EstadilloRow]) -> Vec<ActorTotal> {
     totals
 }
 
-fn color_totals(
-    rows: &[EstadilloRow],
-    labels: &BTreeMap<String, String>,
-) -> Vec<ColorTotal> {
-    let mut grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)> = BTreeMap::new();
-    for row in rows {
-        let entry = grouped.entry(row.color.clone()).or_default();
-        entry.0 += row.takes;
-        entry.1.insert(row.character.clone());
-    }
-    sorted_color_totals(grouped, labels)
-}
-
 /// Agrupa por color efectivo: override de celda o color del personaje.
 fn effective_color_totals(
     script: &Script,
@@ -270,7 +337,8 @@ fn effective_color_totals(
     cell_colors: &BTreeMap<String, String>,
     labels: &BTreeMap<String, String>,
 ) -> Vec<ColorTotal> {
-    let mut grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)> = BTreeMap::new();
+    let mut grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>, BTreeSet<String>)> =
+        BTreeMap::new();
     let mut seen = BTreeSet::new();
 
     for take in &script.takes {
@@ -288,6 +356,7 @@ fn effective_color_totals(
             let entry = grouped.entry(color).or_default();
             entry.0 += 1;
             entry.1.insert(character.clone());
+            entry.2.insert(take_key.clone());
         }
     }
 
@@ -305,12 +374,12 @@ fn effective_color_totals(
 }
 
 fn sorted_color_totals(
-    grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)>,
+    grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>, BTreeSet<String>)>,
     labels: &BTreeMap<String, String>,
 ) -> Vec<ColorTotal> {
     let mut totals: Vec<ColorTotal> = grouped
         .into_iter()
-        .map(|(color, (takes, characters))| {
+        .map(|(color, (takes, characters, take_keys))| {
             let label = color
                 .as_deref()
                 .and_then(|value| crate::color::color_label(value, labels))
@@ -319,6 +388,7 @@ fn sorted_color_totals(
                 color,
                 label,
                 takes,
+                take_keys: take_keys.into_iter().collect(),
                 characters: characters.into_iter().collect(),
             }
         })
@@ -439,6 +509,7 @@ mod tests {
             .find(|total| total.color.as_deref() == Some("#e6007e"))
             .expect("color con override");
         assert_eq!(magenta.takes, 1);
+        assert_eq!(magenta.take_keys, vec!["1".to_owned()]);
         assert_eq!(magenta.label.as_deref(), Some("Lunes Mañana"));
         assert_eq!(magenta.characters, vec!["JACK".to_owned()]);
 

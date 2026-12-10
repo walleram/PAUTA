@@ -333,20 +333,41 @@ function buildEstadillo(
     })
     .sort((left, right) => right.takes - left.takes || left.character.localeCompare(right.character));
 
-  const actorGroups = new Map<string, { takes: number; characters: Set<string> }>();
+  const actorGroups = new Map<
+    string,
+    { takes: number; lines: number; characters: Set<string> }
+  >();
   for (const row of rows) {
     const actorKey = row.actor || "Sin asignar";
-    const actorEntry = actorGroups.get(actorKey) ?? { takes: 0, characters: new Set<string>() };
+    const actorEntry = actorGroups.get(actorKey) ?? {
+      takes: 0,
+      lines: 0,
+      characters: new Set<string>(),
+    };
     actorEntry.takes += row.takes;
+    actorEntry.lines += row.lines;
     actorEntry.characters.add(row.character);
     actorGroups.set(actorKey, actorEntry);
   }
 
-  const colorGroups = new Map<string | null, { takes: number; characters: Set<string> }>();
-  const addColor = (color: string | null, character: string, count: number) => {
-    const entry = colorGroups.get(color) ?? { takes: 0, characters: new Set<string>() };
+  const colorGroups = new Map<
+    string | null,
+    { takes: number; characters: Set<string>; takeKeys: Set<string> }
+  >();
+  const addColor = (
+    color: string | null,
+    character: string,
+    count: number,
+    takeKey?: string,
+  ) => {
+    const entry = colorGroups.get(color) ?? {
+      takes: 0,
+      characters: new Set<string>(),
+      takeKeys: new Set<string>(),
+    };
     entry.takes += count;
     entry.characters.add(character);
+    if (takeKey) entry.takeKeys.add(takeKey);
     colorGroups.set(color, entry);
   };
   const overrides = new Map<string, string | null>();
@@ -361,7 +382,7 @@ function buildEstadillo(
       const color = overrides.has(overrideKey)
         ? overrides.get(overrideKey) ?? null
         : normalizeHexColor(cast.get(character)?.color);
-      addColor(color, character, 1);
+      addColor(color, character, 1, take.key);
     }
   }
   for (const row of rows) {
@@ -373,6 +394,7 @@ function buildEstadillo(
     .map(([actor, entry]) => ({
       actor,
       takes: entry.takes,
+      lines: entry.lines,
       characters: Array.from(entry.characters),
     }))
     .sort((left, right) => right.takes - left.takes || left.actor.localeCompare(right.actor));
@@ -382,6 +404,7 @@ function buildEstadillo(
       color,
       label: color ? colorLabels[color]?.trim() || null : null,
       takes: entry.takes,
+      takeKeys: Array.from(entry.takeKeys),
       characters: Array.from(entry.characters),
     }))
     .sort((left, right) => right.takes - left.takes);

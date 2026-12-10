@@ -184,6 +184,17 @@ pub fn adaptive_breakdown(
     build_takes(&prepared.lines, prepared.removed, config, 1, CutStrategy::Adaptive)
 }
 
+/// Pautado inteligente: agrupa hasta `target_lines` respetando réplicas
+/// cortas y cambios rápidos de interlocutor.
+pub fn smart_breakdown(
+    input: &str,
+    config: &BreakdownConfig,
+) -> Result<BreakdownResult, BreakdownError> {
+    config.validate()?;
+    let prepared = prepare_lines(input)?;
+    build_takes(&prepared.lines, prepared.removed, config, 1, CutStrategy::Smart)
+}
+
 /// Pautado por personaje: un take por intervención (bloque de un personaje).
 pub fn breakdown_by_character(input: &str) -> Result<BreakdownResult, BreakdownError> {
     let prepared = prepare_lines(input)?;
@@ -244,6 +255,7 @@ pub fn repautar(
 enum CutStrategy {
     Adaptive,
     ByCharacter,
+    Smart,
 }
 
 struct Prepared {
@@ -291,6 +303,7 @@ fn build_takes(
         let cut = match strategy {
             CutStrategy::ByCharacter => character_cut(lines, index),
             CutStrategy::Adaptive => adaptive_cut(lines, index, config),
+            CutStrategy::Smart => smart_cut(lines, index, config),
         };
         let cut = cut.clamp(index + 1, lines.len());
         output.push(LEGACY_SEPARATOR.to_owned());
@@ -361,6 +374,47 @@ fn adaptive_cut(lines: &[String], start: usize, config: &BreakdownConfig) -> usi
     }
 
     cut.clamp(start + 1, end)
+}
+
+fn smart_cut(lines: &[String], start: usize, config: &BreakdownConfig) -> usize {
+    let end = lines.len();
+    let target = config.target_lines.max(2);
+    let limit = (start + target).min(end);
+    let mut cut = limit;
+
+    // Busca el último corte natural antes del objetivo: tras una línea de
+    // diálogo terminada en puntuación y antes de un cambio de interlocutor.
+    let mut best: Option<usize> = None;
+    for position in start..limit {
+        let current_is_character = character_name(&lines[position]).is_some();
+        let next_is_character = lines
+            .get(position + 1)
+            .and_then(|line| character_name(line))
+            .is_some();
+        if ends_with_respect(&lines[position], &config.respect_characters)
+            && (next_is_character || !current_is_character)
+        {
+            best = Some(position + 1);
+        }
+    }
+    if let Some(position) = best {
+        cut = position;
+    }
+
+    // No dejes una réplica corta o un cambio rápido de interlocutor en un take
+    // nuevo de una sola línea: incorpórala al take actual.
+    if cut < end {
+        if chars_len(&lines[cut]) < config.short_line_threshold {
+            cut += 1;
+        } else if cut + 1 < end
+            && character_name(&lines[cut]).is_some()
+            && chars_len(&lines[cut + 1]) < config.short_line_threshold
+        {
+            cut += 2;
+        }
+    }
+
+    cut.min(start + target + 1).min(end).max(start + 1)
 }
 
 fn character_cut(lines: &[String], start: usize) -> usize {
@@ -574,6 +628,23 @@ mod tests {
         let result = adaptive_breakdown(text, &config).expect("pautado");
         let script = parse_script(&result.text, &ParseOptions::default());
         assert_eq!(script.takes[0].end_line - script.takes[0].header_line, 5);
+    }
+
+    #[test]
+    fn smart_breakdown_keeps_short_replies_with_previous_line() {
+        let script = "*A*\tEsta es una réplica completa con puntuación.\n*B*\tSí.\n*C*\tOtra intervención distinta.\n*D*\tNo.\n*E*\tFin de la secuencia.\n";
+        let config = BreakdownConfig {
+            target_lines: 2,
+            tolerant: false,
+            ..BreakdownConfig::default()
+        };
+        let result = smart_breakdown(script, &config).expect("pautado inteligente");
+        let parsed = parse_script(&result.text, &ParseOptions::default());
+        assert!(parsed.take_count() >= 2);
+        // La réplica corta "Sí." no queda aislada en un take de una línea.
+        let first = &parsed.takes[0];
+        assert!(first.characters.contains(&"A".to_owned()));
+        assert!(first.characters.contains(&"B".to_owned()));
     }
 
     #[test]

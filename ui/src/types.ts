@@ -15,6 +15,21 @@ export type SaveState = "saved" | "dirty" | "saving" | "error";
 /** Origen del offset de TC del vídeo. */
 export type TcOffsetSource = "none" | "embedded" | "manual";
 
+/** Punto de referencia estable para recalcular el offset al cambiar FPS. */
+export interface TimecodeReference {
+  tc: string;
+  seconds: number;
+}
+
+/** Metadatos detectados al abrir un vídeo. */
+export interface VideoMetadata {
+  path: string;
+  fps: string | null;
+  startTc: string | null;
+  startFrames: number | null;
+  dropFrame?: boolean;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -105,6 +120,7 @@ export interface EstadilloRow {
 export interface ActorTotal {
   actor: string;
   takes: number;
+  lines: number;
   characters: string[];
 }
 
@@ -113,6 +129,7 @@ export interface ColorTotal {
   /** Nombre opcional de la leyenda de convocatorias. */
   label?: string | null;
   takes: number;
+  takeKeys: string[];
   characters: string[];
 }
 

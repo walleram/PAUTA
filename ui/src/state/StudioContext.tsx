@@ -12,13 +12,19 @@ import {
   demoAgenda,
   demoCast,
   demoProject,
-  demoSettings,
   demoScript,
   demoTakeStates,
   insertMacros,
 } from "../data/demo";
 import { analyzeLocally, initialSnapshot, markKey, updateSnapshotMark } from "../lib/analysis";
 import { chartColorForIndex, normalizeHexColor } from "../constants/chartColors";
+import {
+  fpsValue,
+  framesToTimecode,
+  normalizeFpsInput,
+  secondsToFrames,
+  timecodeToFrames,
+} from "../lib/timecode";
 import { planAgendaLocally } from "../lib/agenda";
 import { sanitizeScriptText } from "../lib/script";
 import {
@@ -45,6 +51,8 @@ import type {
   SaveState,
   TakeState,
   TcOffsetSource,
+  TimecodeReference,
+  VideoMetadata,
 } from "../types";
 
 interface StudioContextValue {
@@ -62,9 +70,17 @@ interface StudioContextValue {
   tcOffsetSource: TcOffsetSource;
   /** Ruta del vídeo al que pertenece el offset calibrado. */
   videoPath: string;
-  setTimecodeOffset: (frames: number, source: TcOffsetSource, path?: string) => void;
-  /** Aplica el Start TC detectado al abrir un vídeo (o 0 si no hay metadato). */
-  applyDetectedTimecode: (path: string, embeddedFrames: number | null) => void;
+  /** Último TC objetivo calibrado y segundo de vídeo de referencia. */
+  tcReferenceTc: string;
+  tcReferenceSeconds: number;
+  setTimecodeOffset: (
+    frames: number,
+    source: TcOffsetSource,
+    path?: string,
+    reference?: TimecodeReference,
+  ) => void;
+  /** Aplica FPS y Start TC detectados en los metadatos del vídeo. */
+  applyVideoMetadata: (metadata: VideoMetadata) => void;
   cast: CastMember[];
   setCast: (cast: CastMember[]) => void;
   setCastMember: (character: string, actor: string) => void;
@@ -114,6 +130,9 @@ interface StudioContextValue {
   notify: (message: string) => void;
   revisionPolicy: "latest" | "all" | "base";
   setRevisionPolicy: (policy: "latest" | "all" | "base") => void;
+  /** Ritmo de sala configurable (takes/hora), por defecto 15. */
+  roomRate: number;
+  setRoomRate: (value: number) => void;
   refresh: () => void;
   macros: typeof insertMacros;
   settings: ProjectSnapshot["settings"];
@@ -165,6 +184,8 @@ export interface BackupEntry {
   colorLabels: Record<string, string>;
   tcOffsetFrames: number;
   tcOffsetSource: TcOffsetSource;
+  tcReferenceTc: string;
+  tcReferenceSeconds: number;
   videoPath: string;
 }
 
@@ -197,11 +218,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     translator: "",
     mixer: "",
   });
-  const [fps, setFps] = useState("25");
-  const [dropFrame, setDropFrame] = useState(false);
+  const [fps, setFpsState] = useState("25");
+  const [dropFrame, setDropFrameState] = useState(false);
+  const [roomRate, setRoomRateState] = useState(() => {
+    if (typeof localStorage === "undefined") return 15;
+    const raw = Number(localStorage.getItem("pauta.roomRate"));
+    return Number.isFinite(raw) && raw >= 1 ? raw : 15;
+  });
   const [settingsContent, setSettingsContent] = useState("");
   const [tcOffsetFrames, setTcOffsetFramesState] = useState(0);
   const [tcOffsetSource, setTcOffsetSource] = useState<TcOffsetSource>("none");
+  const [tcReferenceTc, setTcReferenceTc] = useState("");
+  const [tcReferenceSeconds, setTcReferenceSeconds] = useState(0);
   const [videoPath, setVideoPath] = useState("");
   const [cast, setCast] = useState<CastMember[]>([]);
   const [takeStates, setTakeStates] = useState<Record<string, TakeState>>({});
@@ -242,6 +270,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const setRoomRate = useCallback((value: number) => {
+    const next = Math.max(1, Math.min(240, Math.round(Number(value) || 15)));
+    setRoomRateState(next);
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("pauta.roomRate", String(next));
+    }
+  }, []);
 
   useEffect(() => {
     void getMediaStatus().then((value) => setMediaStatus(value));
@@ -296,12 +332,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const totalTakes = snapshot.estadillo.totalTakes;
 
   useEffect(() => {
-    const local = planAgendaLocally(agenda, totalTakes, demoSettings.takesPerHour);
+    const local = planAgendaLocally(agenda, totalTakes, roomRate);
     setAgendaPlanState(local);
     let cancelled = false;
     void agendaPlan({
       projectTotal: totalTakes,
-      defaultTakesPerHour: demoSettings.takesPerHour,
+      defaultTakesPerHour: roomRate,
       convocations: agenda.map((convocation) => ({
         id: convocation.id,
         date: convocation.date,
@@ -322,7 +358,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [agenda, totalTakes]);
+  }, [agenda, roomRate, totalTakes]);
 
   const pushHistory = useCallback(
     (value: string, coalesce: boolean) => {
@@ -360,45 +396,120 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   /**
+   * Recalcula el offset con el nuevo FPS/DF usando el último punto calibrado.
+   *
+   * Para Start TC embebido la referencia es el inicio del vídeo (`0 s`). Para
+   * calibración manual se conserva el segundo de vídeo donde se calibró.
+   */
+  const recalibrateTimecode = useCallback(
+    (nextFps: string, nextDropFrame: boolean) => {
+      if (tcOffsetSource === "none") return;
+      const oldOptions = { fps: fpsValue(fps), dropFrame };
+      const reference =
+        tcReferenceTc.trim() ||
+        (tcOffsetSource === "embedded" && tcOffsetFrames > 0
+          ? framesToTimecode(tcOffsetFrames, oldOptions)
+          : "");
+      if (!reference) return;
+      const nextOptions = { fps: fpsValue(nextFps), dropFrame: nextDropFrame };
+      const target = timecodeToFrames(reference, nextOptions);
+      const video = secondsToFrames(tcReferenceSeconds, nextOptions);
+      setTcOffsetFramesState(target - video);
+    },
+    [dropFrame, fps, tcOffsetFrames, tcOffsetSource, tcReferenceSeconds, tcReferenceTc],
+  );
+
+  /**
    * Fija el offset de TC del vídeo. El offset pertenece al proyecto (se guarda
    * en `.mr2x`/`.PTA`) y lo consume el reproductor para calcular el TC visible.
    */
   const setTimecodeOffset = useCallback(
-    (frames: number, source: TcOffsetSource, path?: string) => {
+    (
+      frames: number,
+      source: TcOffsetSource,
+      path?: string,
+      reference?: TimecodeReference,
+    ) => {
       setTcOffsetFramesState(Math.round(frames));
       setTcOffsetSource(source);
       if (path !== undefined) setVideoPath(path);
+      if (reference) {
+        setTcReferenceTc(reference.tc);
+        setTcReferenceSeconds(reference.seconds);
+      } else {
+        setTcReferenceTc("");
+        setTcReferenceSeconds(0);
+      }
       setSaveState("dirty");
     },
     [],
   );
 
   /**
-   * Aplica el Start TC embebido al abrir un vídeo. Si no hay metadato se
-   * inicializa a 0 (`SIN TC EMBEBIDO · CALIBRAR`), salvo que el proyecto ya
-   * tuviera una calibración manual para ese mismo archivo.
+   * Aplica FPS y Start TC detectados al abrir un vídeo.
+   *
+   * Si no hay Start TC se inicializa a 0 (`SIN TC EMBEBIDO · CALIBRAR`), salvo
+   * que el proyecto ya tuviera una calibración manual para ese mismo archivo.
    */
-  const applyDetectedTimecode = useCallback(
-    (path: string, embeddedFrames: number | null) => {
+  const applyVideoMetadata = useCallback(
+    (metadata: VideoMetadata) => {
+      const nextFps = metadata.fps
+        ? normalizeFpsInput(metadata.fps) ?? metadata.fps
+        : fps;
       const keepManual =
-        tcOffsetSource === "manual" && Boolean(path) && videoPath === path;
-      if (keepManual) {
-        setVideoPath(path);
-        return;
+        tcOffsetSource === "manual" &&
+        Boolean(metadata.path) &&
+        videoPath === metadata.path;
+      const nextDropFrame = keepManual
+        ? dropFrame
+        : metadata.dropFrame ?? dropFrame;
+
+      if (metadata.fps) setFpsState(nextFps);
+      if (!keepManual && metadata.dropFrame !== undefined) {
+        setDropFrameState(nextDropFrame);
       }
-      if (embeddedFrames !== null) {
-        setVideoPath(path);
-        setTcOffsetFramesState(Math.round(embeddedFrames));
-        setTcOffsetSource("embedded");
+
+      if (keepManual) {
+        setVideoPath(metadata.path);
+        if (tcReferenceTc.trim()) {
+          const options = { fps: fpsValue(nextFps), dropFrame: nextDropFrame };
+          const target = timecodeToFrames(tcReferenceTc, options);
+          const video = secondsToFrames(tcReferenceSeconds, options);
+          setTcOffsetFramesState(target - video);
+        }
         setSaveState("dirty");
         return;
       }
-      setVideoPath(path);
+
+      if (metadata.startTc) {
+        const options = { fps: fpsValue(nextFps), dropFrame: nextDropFrame };
+        setTcOffsetFramesState(timecodeToFrames(metadata.startTc, options));
+        setTcOffsetSource("embedded");
+        setTcReferenceTc(metadata.startTc);
+        setTcReferenceSeconds(0);
+        setVideoPath(metadata.path);
+        setSaveState("dirty");
+        return;
+      }
+
+      if (metadata.startFrames !== null) {
+        setTcOffsetFramesState(Math.round(metadata.startFrames));
+        setTcOffsetSource("embedded");
+        setTcReferenceTc("");
+        setTcReferenceSeconds(0);
+        setVideoPath(metadata.path);
+        setSaveState("dirty");
+        return;
+      }
+
       setTcOffsetFramesState(0);
       setTcOffsetSource("none");
+      setTcReferenceTc("");
+      setTcReferenceSeconds(0);
+      setVideoPath(metadata.path);
       setSaveState("dirty");
     },
-    [tcOffsetSource, videoPath],
+    [dropFrame, fps, tcOffsetSource, tcReferenceSeconds, tcReferenceTc, videoPath],
   );
 
   const resetHistory = useCallback((value: string) => {
@@ -701,8 +812,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProjectSubtitle(subtitle);
     setScriptTextState(normalized);
     setTeam({ director: "", assistant: "", translator: "", mixer: "" });
-    setFps("25");
-    setDropFrame(false);
+    setFpsState("25");
+    setDropFrameState(false);
     setSettingsContent("");
     setCast([]);
     setTakeStates({});
@@ -713,6 +824,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setActiveTakeKey("1");
     setTcOffsetFramesState(0);
     setTcOffsetSource("none");
+    setTcReferenceTc("");
+    setTcReferenceSeconds(0);
     setVideoPath("");
     setProjectPath(null);
     setSaveState("saved");
@@ -730,8 +843,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProjectSubtitle(demoProject.subtitle);
     setScriptTextState(sanitizeScriptText(demoScript));
     setTeam(demoProject.team);
-    setFps(demoProject.fps);
-    setDropFrame(demoProject.dropFrame);
+    setFpsState(demoProject.fps);
+    setDropFrameState(demoProject.dropFrame);
     setSettingsContent("");
     setCast(demoCast);
     setTakeStates(demoTakeStates);
@@ -743,6 +856,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setActiveTakeKey("1");
     setTcOffsetFramesState(0);
     setTcOffsetSource("none");
+    setTcReferenceTc("");
+    setTcReferenceSeconds(0);
     setVideoPath("");
     setProjectPath(null);
     setSaveState("saved");
@@ -793,12 +908,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           revisionPolicy,
           tcOffsetFrames,
           tcOffsetSource,
+          tcReferenceTc,
+          tcReferenceSeconds,
           videoPath,
         },
         null,
         2,
       ),
-    [agenda, cast, fps, dropFrame, marks, cellColors, colorLabels, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath],
+    [agenda, cast, fps, dropFrame, marks, cellColors, colorLabels, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, tcReferenceTc, tcReferenceSeconds, videoPath],
   );
 
   const importProject = useCallback(
@@ -814,8 +931,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (data.team && typeof data.team === "object") {
           setTeam(data.team as ProjectTeam);
         }
-        if (typeof data.fps === "string") setFps(data.fps);
-        if (typeof data.dropFrame === "boolean") setDropFrame(data.dropFrame);
+        if (typeof data.fps === "string") setFpsState(data.fps);
+        if (typeof data.dropFrame === "boolean") setDropFrameState(data.dropFrame);
         if (typeof data.settings === "string") setSettingsContent(data.settings);
         setScriptTextState(sanitizeScriptText(data.script));
         setCast(
@@ -845,17 +962,36 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setRevisionPolicy(
           data.revisionPolicy === "all" || data.revisionPolicy === "base" ? data.revisionPolicy : "latest",
         );
-        setTcOffsetFramesState(
+        const loadedOffset =
           typeof data.tcOffsetFrames === "number" && Number.isFinite(data.tcOffsetFrames)
             ? Math.round(data.tcOffsetFrames)
-            : 0,
-        );
-        setTcOffsetSource(
+            : 0;
+        const loadedSource: TcOffsetSource =
           data.tcOffsetSource === "embedded" || data.tcOffsetSource === "manual"
             ? data.tcOffsetSource
             : data.tcOffsetFrames
               ? "manual"
-              : "none",
+              : "none";
+        const loadedFps = typeof data.fps === "string" ? data.fps : "25";
+        const loadedDrop = typeof data.dropFrame === "boolean" ? data.dropFrame : false;
+        const referenceTc =
+          typeof data.tcReferenceTc === "string" ? data.tcReferenceTc.trim() : "";
+        setTcOffsetFramesState(loadedOffset);
+        setTcOffsetSource(loadedSource);
+        setTcReferenceTc(
+          referenceTc ||
+            (loadedSource === "embedded" && loadedOffset > 0
+              ? framesToTimecode(loadedOffset, {
+                  fps: fpsValue(loadedFps),
+                  dropFrame: loadedDrop,
+                })
+              : ""),
+        );
+        setTcReferenceSeconds(
+          typeof data.tcReferenceSeconds === "number" &&
+            Number.isFinite(data.tcReferenceSeconds)
+            ? data.tcReferenceSeconds
+            : 0,
         );
         setVideoPath(typeof data.videoPath === "string" ? data.videoPath : "");
         setProjectPath(path);
@@ -893,6 +1029,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       settingsContent,
       tcOffsetFrames,
       tcOffsetSource,
+      tcReferenceTc,
+      tcReferenceSeconds,
       videoPath,
     };
     setBackups((current) => {
@@ -921,6 +1059,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     team,
     tcOffsetFrames,
     tcOffsetSource,
+    tcReferenceTc,
+    tcReferenceSeconds,
     videoPath,
   ]);
 
@@ -954,11 +1094,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setAgenda(entry.agenda);
       setRevisionPolicy(entry.revisionPolicy);
       setTeam(entry.team);
-      setFps(entry.fps);
-      setDropFrame(entry.dropFrame);
+      setFpsState(entry.fps);
+      setDropFrameState(entry.dropFrame);
       setSettingsContent(entry.settingsContent || "");
-      setTcOffsetFramesState(entry.tcOffsetFrames ?? 0);
-      setTcOffsetSource(entry.tcOffsetSource ?? "none");
+      const loadedOffset = entry.tcOffsetFrames ?? 0;
+      const loadedSource = entry.tcOffsetSource ?? "none";
+      setTcOffsetFramesState(loadedOffset);
+      setTcOffsetSource(loadedSource);
+      setTcReferenceTc(
+        (entry.tcReferenceTc ?? "").trim() ||
+          (loadedSource === "embedded" && loadedOffset > 0
+            ? framesToTimecode(loadedOffset, {
+                fps: fpsValue(entry.fps),
+                dropFrame: entry.dropFrame,
+              })
+            : ""),
+      );
+      setTcReferenceSeconds(entry.tcReferenceSeconds ?? 0);
       setVideoPath(entry.videoPath ?? "");
       setHasProject(true);
       setSaveState("dirty");
@@ -988,6 +1140,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           revisionPolicy,
           tcOffsetFrames,
           tcOffsetSource,
+          tcReferenceTc,
+          tcReferenceSeconds,
           videoPath,
         }),
       );
@@ -1001,7 +1155,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setSaveState((current) => (current === "saving" ? "saved" : current));
       notify("Proyecto guardado · snapshot local creado");
     }, 420);
-  }, [agenda, cast, createBackup, fps, dropFrame, marks, cellColors, colorLabels, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath]);
+  }, [agenda, cast, createBackup, fps, dropFrame, marks, cellColors, colorLabels, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, tcReferenceTc, tcReferenceSeconds, videoPath]);
 
   const buildStoredProject = useCallback((): StoredProject => {
     const now = new Date().toISOString();
@@ -1040,6 +1194,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       dubcardJson: dubCard ? JSON.stringify(dubCard) : "",
       tcOffsetFrames,
       tcOffsetSource,
+      tcReferenceTc,
+      tcReferenceSeconds,
       videoPath,
       createdAt: now,
       updatedAt: now,
@@ -1063,6 +1219,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     team,
     tcOffsetFrames,
     tcOffsetSource,
+    tcReferenceTc,
+    tcReferenceSeconds,
     videoPath,
   ]);
 
@@ -1075,8 +1233,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       translator: project.translator || "",
       mixer: project.mixer || "",
     });
-    setFps(project.fps || "25");
-    setDropFrame(Boolean(project.dropFrame));
+    setFpsState(project.fps || "25");
+    setDropFrameState(Boolean(project.dropFrame));
     setScriptTextState(sanitizeScriptText(project.script || ""));
     setSettingsContent(project.settings || "");
     setCast(
@@ -1118,12 +1276,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         ? project.revisionPolicy
         : "latest",
     );
-    setTcOffsetFramesState(
+    const loadedOffset =
       typeof project.tcOffsetFrames === "number" && Number.isFinite(project.tcOffsetFrames)
         ? Math.round(project.tcOffsetFrames)
-        : 0,
+        : 0;
+    const loadedSource = project.tcOffsetSource ?? (project.tcOffsetFrames ? "manual" : "none");
+    const loadedFps = project.fps || "25";
+    const loadedDrop = Boolean(project.dropFrame);
+    setTcOffsetFramesState(loadedOffset);
+    setTcOffsetSource(loadedSource);
+    setTcReferenceTc(
+      (project.tcReferenceTc ?? "").trim() ||
+        (loadedSource === "embedded" && loadedOffset > 0
+          ? framesToTimecode(loadedOffset, {
+              fps: fpsValue(loadedFps),
+              dropFrame: loadedDrop,
+            })
+          : ""),
     );
-    setTcOffsetSource(project.tcOffsetSource ?? (project.tcOffsetFrames ? "manual" : "none"));
+    setTcReferenceSeconds(project.tcReferenceSeconds ?? 0);
     setVideoPath(project.videoPath ?? "");
     setActiveTakeKey("1");
     setSaveState("saved");
@@ -1239,9 +1410,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     lastCharacter,
     tcOffsetFrames,
     tcOffsetSource,
+    tcReferenceTc,
+    tcReferenceSeconds,
     videoPath,
     setTimecodeOffset,
-    applyDetectedTimecode,
+    applyVideoMetadata,
     cast,
     setCast: (value: CastMember[]) => {
       setCast(value);
@@ -1293,6 +1466,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setRevisionPolicy(policy);
       setSaveState("dirty");
     },
+    roomRate,
+    setRoomRate,
     refresh,
     macros: insertMacros,
     settings: snapshot.settings,
@@ -1322,12 +1497,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     canRedo,
     fps,
     setFps: (value: string) => {
-      setFps(value);
+      const normalized = normalizeFpsInput(value) ?? value;
+      recalibrateTimecode(normalized, dropFrame);
+      setFpsState(normalized);
       setSaveState("dirty");
     },
     dropFrame,
     setDropFrame: (value: boolean) => {
-      setDropFrame(value);
+      recalibrateTimecode(fps, value);
+      setDropFrameState(value);
       setSaveState("dirty");
     },
     buildStoredProject,

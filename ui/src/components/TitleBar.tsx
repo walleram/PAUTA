@@ -1,13 +1,15 @@
 import { Icon } from "./Icons";
 import { BrandMark, BrandWordmark } from "./Brand";
+import { FpsSelector } from "./FpsSelector";
 import { cx } from "../lib/format";
 import type { LayoutMode, SaveState, Theme } from "../types";
 
 interface TitleBarProps {
   project: string;
   tc: string;
-  fps: number;
+  fps: string;
   dropFrame: boolean;
+  onFpsChange: (fps: string) => void;
   saveState: SaveState;
   theme: Theme;
   onToggleTheme: () => void;
@@ -45,6 +47,7 @@ export function TitleBar({
   tc,
   fps,
   dropFrame,
+  onFpsChange,
   saveState,
   theme,
   onToggleTheme,
@@ -176,9 +179,13 @@ export function TitleBar({
           <div className="hidden items-center gap-2 rounded-md border border-line bg-surface-2 px-2.5 py-1 sm:flex">
             <Icon name="clock" size={13} className="text-brass" />
             <span className="font-mono text-[12px] tabular-nums text-ink">{tc}</span>
-            <span className="text-[10px] text-ink-3">
-              {fps} fps{dropFrame ? " · DF" : ""}
-            </span>
+            <FpsSelector
+              fps={fps}
+              dropFrame={dropFrame}
+              onChange={onFpsChange}
+              variant="titlebar"
+              placement="down"
+            />
           </div>
         ) : null}
 

@@ -17,7 +17,9 @@ pub use csv::{write_csv, CsvOptions};
 pub use dubcard::{export_dubcard_bmp, DubCardBmpOptions};
 pub use pdf_atril::{export_pdf_atril, export_pdf_lines, PdfError, PdfOptions, PdfPageSize};
 pub use rtf::export_rtf;
-pub use srt::{export_srt, SrtExportError, SrtExportOptions};
+pub use srt::{
+    export_srt, export_srt_auto, export_srt_from_takes, SrtExportError, SrtExportOptions,
+};
 pub use xlm::{export_xlm_estadillo, export_xlm_graph, export_xlm_subtitles};
 pub use xlsx::{export_xlsx, XlsxError, XlsxProjectInfo};
 

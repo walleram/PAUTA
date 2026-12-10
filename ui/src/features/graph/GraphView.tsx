@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icons";
+import { SeriesCastControls } from "../../components/SeriesCastControls";
 import { useStudio } from "../../state/StudioContext";
 import { downloadText, slug, toCsv } from "../../lib/download";
 import {
@@ -12,7 +13,7 @@ import { formatNumber } from "../../lib/format";
 import { ClassicGraphView } from "./ClassicGraphView";
 import { ColorPaletteBar } from "./ColorPaletteBar";
 import { useCellPainter } from "./useCellPainter";
-import type { GraphMark, LayoutMode } from "../../types";
+import type { GraphMark, GraphRow, LayoutMode } from "../../types";
 
 export function GraphView({ layout = "estudio" }: { layout?: LayoutMode }) {
   if (layout === "clasica") return <ClassicGraphView />;
@@ -41,6 +42,7 @@ function GraphViewStudio() {
     refresh,
   } = useStudio();
   const [query, setQuery] = useState("");
+  const [takePage, setTakePage] = useState(0);
   const [selectedMark, setSelectedMark] = useState<GraphMark>("X");
   const [selectedColorHex, setSelectedColorHex] = useState("");
   const [eraseMode, setEraseMode] = useState(false);
@@ -74,12 +76,21 @@ function GraphViewStudio() {
     return snapshot.graph.takeKeys.filter((key) => used.has(key));
   }, [rows, snapshot.graph.takeKeys]);
 
+  const takePageCount = Math.max(1, Math.ceil(visibleTakeKeys.length / 50));
+  const activeTakePage = Math.min(takePage, takePageCount - 1);
+  const pagedTakeKeys = visibleTakeKeys.slice(
+    activeTakePage * 50,
+    (activeTakePage + 1) * 50,
+  );
+  const pageAppearances = (row: GraphRow) =>
+    pagedTakeKeys.filter((key) => row.marks[key] !== undefined).length;
+
   const takeTotals = useMemo(
     () =>
-      visibleTakeKeys.map(
+      pagedTakeKeys.map(
         (key) => rows.filter((row) => row.marks[key] !== undefined).length,
       ),
-    [rows, visibleTakeKeys],
+    [rows, pagedTakeKeys],
   );
 
   const colorCounts = useMemo(() => {
@@ -152,7 +163,17 @@ function GraphViewStudio() {
       row.appearances,
       ...visibleTakeKeys.map((key) => row.marks[key] ?? ""),
     ]);
-    const footer = ["TOTALES", "", "", "", "", "", ...takeTotals];
+    const footer = [
+      "TOTALES",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ...visibleTakeKeys.map(
+        (key) => rows.filter((row) => row.marks[key] !== undefined).length,
+      ),
+    ];
     downloadText(
       `${slug(snapshot.title)} GRAFICO.csv`,
       toCsv([header, ...body, footer]),
@@ -187,6 +208,31 @@ function GraphViewStudio() {
               {mark.value}
             </button>
           ))}
+        </div>
+
+        <div className="flex items-center gap-1 rounded-md border border-line bg-surface-2 px-1 py-0.5 text-[9px] text-ink-3">
+          <button
+            type="button"
+            className="rounded px-1 hover:bg-surface-3 disabled:opacity-30"
+            onClick={() => setTakePage((page) => Math.max(0, page - 1))}
+            disabled={activeTakePage <= 0}
+            title="Página de takes anterior"
+          >
+            ‹
+          </button>
+          <span className="font-mono">
+            Takes {pagedTakeKeys[0] ?? "—"}–{pagedTakeKeys[pagedTakeKeys.length - 1] ?? "—"} ·{" "}
+            {activeTakePage + 1}/{takePageCount}
+          </span>
+          <button
+            type="button"
+            className="rounded px-1 hover:bg-surface-3 disabled:opacity-30"
+            onClick={() => setTakePage((page) => Math.min(takePageCount - 1, page + 1))}
+            disabled={activeTakePage >= takePageCount - 1}
+            title="Página de takes siguiente"
+          >
+            ›
+          </button>
         </div>
 
         <div className="ml-auto flex items-center gap-1.5">
@@ -276,8 +322,9 @@ function GraphViewStudio() {
                     Personaje / actor
                   </th>
                   <th className="border-b border-line px-2 py-2 text-center font-mono font-medium text-brass">Tot</th>
-                  <th className="border-b border-line px-2 py-2 text-center font-mono font-medium text-ink-3">Apar.</th>
-                  {visibleTakeKeys.map((key, index) => {
+                  <th className="border-b border-line px-2 py-2 text-center font-mono font-medium text-ink-3" title="Apariciones en toda la película">Pel.</th>
+                  <th className="border-b border-line px-2 py-2 text-center font-mono font-medium text-ink-3" title="Apariciones en la página actual">Pág.</th>
+                  {pagedTakeKeys.map((key, index) => {
                     const take = snapshot.takes.find((item) => item.key === key);
                     return (
                       <th
@@ -326,7 +373,8 @@ function GraphViewStudio() {
                     </th>
                     <td className="px-2 py-1.5 text-center font-mono text-brass">{row.total}</td>
                     <td className="px-2 py-1.5 text-center font-mono text-ink-3">{row.appearances}</td>
-                    {visibleTakeKeys.map((key) => {
+                    <td className="px-2 py-1.5 text-center font-mono text-ink-3">{pageAppearances(row)}</td>
+                    {pagedTakeKeys.map((key) => {
                       const mark = row.marks[key];
                       const cellColor = row.cellColors?.[key] ?? null;
                       const effectiveColor = effectiveChartColor(row.color, cellColor);
@@ -387,9 +435,12 @@ function GraphViewStudio() {
                   <td className="border-t border-line px-2 py-1.5 text-center font-mono text-ink-3">
                     {rows.reduce((sum, row) => sum + row.appearances, 0)}
                   </td>
+                  <td className="border-t border-line px-2 py-1.5 text-center font-mono text-ink-3">
+                    {rows.reduce((sum, row) => sum + pageAppearances(row), 0)}
+                  </td>
                   {takeTotals.map((total, index) => (
                     <td
-                      key={visibleTakeKeys[index]}
+                      key={pagedTakeKeys[index]}
                       className="border-l border-t border-line px-1 py-1.5 text-center font-mono text-ink-3"
                     >
                       {total}
@@ -461,25 +512,7 @@ function GraphViewStudio() {
               ))}
             </div>
             <div className="border-t border-line p-2">
-              <button
-                type="button"
-                className="pt-button w-full justify-center text-[10px]"
-                onClick={() => {
-                  let index = 0;
-                  for (const member of snapshot.characters) {
-                    if (member.actor.trim()) continue;
-                    const actor = ["Ana Lindo", "Jorge García", "Pedro González", "Eva López", "Augusto Grande", "Carlos Fernández"][
-                      index % 6
-                    ];
-                    if (actor) setCastMember(member.character, actor);
-                    index += 1;
-                  }
-                  notify("Reparto automático aplicado a personajes sin actor");
-                }}
-              >
-                <Icon name="layers" size={11} />
-                Reparto automático
-              </button>
+              <SeriesCastControls />
             </div>
           </aside>
         ) : null}

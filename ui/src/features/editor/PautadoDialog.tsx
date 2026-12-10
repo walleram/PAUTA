@@ -10,7 +10,7 @@ interface PautadoDialogProps {
   onClose: () => void;
 }
 
-type Mode = "adaptive" | "character";
+type Mode = "adaptive" | "smart" | "character";
 
 export function PautadoDialog({ open, initialMode = "adaptive", onClose }: PautadoDialogProps) {
   const { scriptText, setScriptText, notify } = useStudio();
@@ -119,6 +119,7 @@ export function PautadoDialog({ open, initialMode = "adaptive", onClose }: Pauta
               {(
                 [
                   ["adaptive", "Adaptativo"],
+                  ["smart", "Inteligente"],
                   ["character", "Por personaje"],
                 ] as const
               ).map(([id, label]) => (

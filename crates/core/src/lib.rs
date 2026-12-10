@@ -43,7 +43,8 @@ pub(crate) mod tokenizer;
 
 pub use breakdown::{
     adaptive_breakdown, breakdown_by_character, character_name, remove_empty_lines, repair_characters,
-    repautar, strip_take_headers, BreakdownConfig, BreakdownError, BreakdownResult, BreakdownStats,
+    repautar, smart_breakdown, strip_take_headers, BreakdownConfig, BreakdownError, BreakdownResult,
+    BreakdownStats,
 };
 pub use color::{
     chart_color_at, chart_color_name, color_label, contrast_text_color, hex_to_mr2_color_index,
@@ -61,7 +62,8 @@ pub use encoding::{
 pub use error::CoreError;
 pub use estadillo::{ActorTotal, ColorTotal, Estadillo, EstadilloRow, RollTotal, TimeEstimate};
 pub use exporter::{
-    export_convocatorias_csv, export_dubcard_bmp, export_pdf_atril, export_pdf_lines, export_rtf, export_srt, export_xlm_estadillo,
+    export_convocatorias_csv, export_dubcard_bmp, export_pdf_atril, export_pdf_lines, export_rtf,
+    export_srt, export_srt_auto, export_srt_from_takes, export_xlm_estadillo,
     export_xlm_graph, export_xlm_subtitles, export_xlsx, write_csv, CsvOptions, DubCardBmpOptions,
     ExportFormat, PdfError, PdfOptions, PdfPageSize, SrtExportError, SrtExportOptions, XlsxError,
     XlsxProjectInfo,

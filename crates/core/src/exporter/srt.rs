@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::parser::{parse_subtitle_text, RawTimecode, Script};
+use crate::parser::{parse_subtitle_text, RawTimecode, Script, ScriptLineKind};
 use crate::timecode::{Fps, Timecode, TimecodeError};
 
 /// Error al exportar subtítulos.
@@ -76,6 +76,105 @@ pub fn export_srt(script: &Script, options: &SrtExportOptions) -> Result<String,
         return Err(SrtExportError::NoSubtitles);
     }
     Ok(output)
+}
+
+/// Exporta SRT desde los takes cuando el guion no lleva subtítulos explícitos.
+pub fn export_srt_auto(
+    script: &Script,
+    options: &SrtExportOptions,
+) -> Result<String, SrtExportError> {
+    if script.subtitles().is_empty() {
+        export_srt_from_takes(script, options)
+    } else {
+        export_srt(script, options)
+    }
+}
+
+/// Genera SubRip a partir de los takes y sus líneas de diálogo.
+///
+/// La duración de cada take se reparte proporcionalmente al número de
+/// caracteres de cada intervención. El final del take se toma del siguiente
+/// take con TC; para el último se estiman 2 segundos por intervención.
+pub fn export_srt_from_takes(
+    script: &Script,
+    options: &SrtExportOptions,
+) -> Result<String, SrtExportError> {
+    let mut output = String::new();
+    let mut index = 1usize;
+
+    for (take_index, take) in script.takes.iter().enumerate() {
+        if take.is_revision() {
+            continue;
+        }
+        let Some(start_raw) = take.timecode.as_ref() else {
+            continue;
+        };
+        let start = parse_tc(&start_raw.text, options)?;
+
+        let mut lines: Vec<(String, i64)> = Vec::new();
+        for line_index in take.header_line..take.end_line {
+            let Some(line) = script.document.lines.get(line_index) else {
+                continue;
+            };
+            if let ScriptLineKind::Character(character) = &line.kind {
+                let text = character.text.trim();
+                if !text.is_empty() {
+                    let weight = i64::try_from(text.chars().count().max(1)).unwrap_or(1);
+                    lines.push((text.to_owned(), weight));
+                }
+            }
+        }
+        if lines.is_empty() {
+            continue;
+        }
+
+        let next_start = script
+            .takes
+            .iter()
+            .skip(take_index + 1)
+            .filter(|next| !next.is_revision())
+            .find_map(|next| next.timecode.as_ref())
+            .and_then(|raw| parse_tc(&raw.text, options).ok())
+            .filter(|next| next.total_frames() > start.total_frames());
+        let fallback_frames =
+            i64::from(options.fps.nominal()) * 2 * i64::try_from(lines.len()).unwrap_or(1);
+        let end_frames = next_start
+            .map(Timecode::total_frames)
+            .unwrap_or_else(|| start.total_frames().saturating_add(fallback_frames));
+        let total_frames = (end_frames - start.total_frames()).max(i64::try_from(lines.len()).unwrap_or(1));
+        let total_weight: i64 = lines.iter().map(|(_, weight)| *weight).sum::<i64>().max(1);
+
+        let mut cursor = start.total_frames();
+        let mut remaining_weight = total_weight;
+        for (text, weight) in lines {
+            let frames = if remaining_weight == weight {
+                end_frames - cursor
+            } else {
+                ((total_frames * weight) / total_weight).max(1)
+            };
+            let cue_end = (cursor + frames).min(end_frames);
+            if cue_end <= cursor {
+                break;
+            }
+            let start_tc = Timecode::from_total_frames(cursor, options.fps, options.drop_frame)?;
+            let end_tc = Timecode::from_total_frames(cue_end, options.fps, options.drop_frame)?;
+            output.push_str(&format!(
+                "{index}\r\n{} --> {}\r\n{}\r\n\r\n",
+                format_srt_time(start_tc.wrapped_shift(options.offset_frames)),
+                format_srt_time(end_tc.wrapped_shift(options.offset_frames)),
+                text.replace('\n', "\r\n")
+            ));
+            index += 1;
+            cursor = cue_end;
+            remaining_weight -= weight;
+        }
+    }
+
+    if output.is_empty() {
+        Err(SrtExportError::NoSubtitles)
+    } else {
+        Ok(output)
+    }
 }
 
 /// Exporta un único bloque de subtítulo (TC IN/OUT y texto).
@@ -163,6 +262,18 @@ mod tests {
         };
         let srt = export_srt(&script, &options).expect("srt");
         assert!(!srt.contains("Hola"));
+    }
+
+    #[test]
+    fn exports_srt_from_takes_and_dialogue() {
+        let script = parse_script(
+            "TAKE #1\n00:00:00\n*A*\tHola.\n*B*\tAdios\nTAKE #2\n00:00:04\n*A*\tOtra vez.\n",
+            &ParseOptions::default(),
+        );
+        let srt = export_srt_from_takes(&script, &SrtExportOptions::default()).expect("srt takes");
+        assert!(srt.contains("00:00:00,000 --> 00:00:02,000\r\nHola."));
+        assert!(srt.contains("00:00:02,000 --> 00:00:04,000\r\nAdios"));
+        assert!(srt.contains("00:00:04,000 --> 00:00:06,000\r\nOtra vez."));
     }
 
     #[test]

@@ -95,6 +95,59 @@ pub fn export_xlsx(
 
     {
         let sheet = workbook.add_worksheet();
+        sheet.set_name("DubCard").map_err(writer)?;
+        sheet.set_column_width(0, 24).map_err(writer)?;
+        sheet.set_column_width(1, 60).map_err(writer)?;
+        let rows = vec![
+            ("Título", info.title.clone()),
+            ("Subtítulo", info.subtitle.clone()),
+            ("Dirección", info.director.clone()),
+            ("Ayudante", info.assistant.clone()),
+            ("Traducción", info.translator.clone()),
+            ("Mezcla", info.mixer.clone()),
+            ("Fecha", info.date.clone()),
+        ];
+        sheet
+            .write_string_with_format(0, 0, "Campo", &heading)
+            .map_err(writer)?;
+        sheet
+            .write_string_with_format(0, 1, "Valor", &heading)
+            .map_err(writer)?;
+        for (index, (key, value)) in rows.iter().enumerate() {
+            let row = (index + 1) as u32;
+            sheet.write_string(row, 0, *key).map_err(writer)?;
+            sheet.write_string(row, 1, value.as_str()).map_err(writer)?;
+        }
+        let mut row = rows.len() as u32 + 2;
+        sheet
+            .write_string_with_format(row, 0, "Actor", &heading)
+            .map_err(writer)?;
+        sheet
+            .write_string_with_format(row, 1, "Personajes", &heading)
+            .map_err(writer)?;
+        row += 1;
+        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for member in cast.values() {
+            let actor = member.actor.clone().unwrap_or_default();
+            if actor.trim().is_empty() {
+                continue;
+            }
+            let characters = grouped.entry(actor).or_default();
+            if !characters.contains(&member.character) {
+                characters.push(member.character.clone());
+            }
+        }
+        for (actor, characters) in grouped {
+            sheet.write_string(row, 0, actor).map_err(writer)?;
+            sheet
+                .write_string(row, 1, characters.join(" / "))
+                .map_err(writer)?;
+            row += 1;
+        }
+    }
+
+    {
+        let sheet = workbook.add_worksheet();
         sheet.set_name("Takes").map_err(writer)?;
         let main = crate::exporter::csv::take_rows(script, cast);
         write_grid(sheet, &main, &heading, &bold)?;
@@ -178,18 +231,8 @@ pub fn export_xlsx(
         sheet.set_column_width(3, 22).map_err(writer)?;
     }
 
-    write_totals_sheet(
-        &mut workbook,
-        "Por actor",
-        "Actor",
-        estadillo
-            .actors
-            .iter()
-            .map(|item| (item.actor.clone().unwrap_or_default(), item.takes, item.characters.join(", "))),
-        &heading,
-        &bold,
-    )?;
     write_color_totals_sheet(&mut workbook, &estadillo, &heading)?;
+    write_actor_totals_sheet(&mut workbook, &estadillo, &heading)?;
     write_totals_sheet(
         &mut workbook,
         "Por rollo",
@@ -201,6 +244,7 @@ pub fn export_xlsx(
         &heading,
         &bold,
     )?;
+    write_lines_sheet(&mut workbook, &estadillo, &heading)?;
 
     {
         let sheet = workbook.add_worksheet();
@@ -313,7 +357,7 @@ fn write_color_totals_sheet(
 ) -> Result<(), XlsxError> {
     let sheet = workbook.add_worksheet();
     sheet.set_name("Por color").map_err(writer)?;
-    for (column, header) in ["Color", "Nombre", "Leyenda", "Takes", "Personajes"]
+    for (column, header) in ["Color", "Nombre", "Leyenda", "Takes detallados", "Takes", "Personajes"]
         .iter()
         .enumerate()
     {
@@ -342,16 +386,20 @@ fn write_color_totals_sheet(
             .write_string(row, 2, total.label.as_deref().unwrap_or(""))
             .map_err(writer)?;
         sheet
-            .write_number(row, 3, f64::from(total.takes))
+            .write_string(row, 3, total.take_keys.join(", "))
             .map_err(writer)?;
         sheet
-            .write_string(row, 4, total.characters.join(", "))
+            .write_number(row, 4, f64::from(total.takes))
+            .map_err(writer)?;
+        sheet
+            .write_string(row, 5, total.characters.join(", "))
             .map_err(writer)?;
     }
     sheet.set_column_width(0, 14).map_err(writer)?;
     sheet.set_column_width(1, 18).map_err(writer)?;
     sheet.set_column_width(2, 24).map_err(writer)?;
-    sheet.set_column_width(4, 60).map_err(writer)?;
+    sheet.set_column_width(3, 28).map_err(writer)?;
+    sheet.set_column_width(5, 60).map_err(writer)?;
     Ok(())
 }
 
@@ -364,6 +412,109 @@ fn color_cell_format(hex: &str) -> Format {
         format = format.set_font_color(font);
     }
     format
+}
+
+fn write_actor_totals_sheet(
+    workbook: &mut Workbook,
+    estadillo: &Estadillo,
+    heading: &Format,
+) -> Result<(), XlsxError> {
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Por actor").map_err(writer)?;
+    for (column, header) in ["Actor", "Takes", "Líneas", "Personajes"].iter().enumerate() {
+        sheet
+            .write_string_with_format(0, column as u16, *header, heading)
+            .map_err(writer)?;
+    }
+    for (index, total) in estadillo.actors.iter().enumerate() {
+        let row = (index + 1) as u32;
+        sheet
+            .write_string(row, 0, total.actor.clone().unwrap_or_default().as_str())
+            .map_err(writer)?;
+        sheet
+            .write_number(row, 1, f64::from(total.takes))
+            .map_err(writer)?;
+        sheet
+            .write_number(row, 2, f64::from(total.lines))
+            .map_err(writer)?;
+        sheet
+            .write_string(row, 3, total.characters.join(", "))
+            .map_err(writer)?;
+    }
+    sheet.set_column_width(0, 24).map_err(writer)?;
+    sheet.set_column_width(3, 60).map_err(writer)?;
+    Ok(())
+}
+
+fn write_lines_sheet(
+    workbook: &mut Workbook,
+    estadillo: &Estadillo,
+    heading: &Format,
+) -> Result<(), XlsxError> {
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Líneas").map_err(writer)?;
+    for (column, header) in ["Personaje", "Actor", "Líneas personaje", "Palabras", "Líneas actor"]
+        .iter()
+        .enumerate()
+    {
+        sheet
+            .write_string_with_format(0, column as u16, *header, heading)
+            .map_err(writer)?;
+    }
+    for (index, row) in estadillo.rows.iter().enumerate() {
+        let sheet_row = (index + 1) as u32;
+        let actor_lines = estadillo
+            .actors
+            .iter()
+            .find(|actor| actor.actor == row.actor)
+            .map(|actor| actor.lines)
+            .unwrap_or(0);
+        let words = estadillo
+            .stats
+            .characters
+            .get(&row.character)
+            .map(|stats| stats.dialogue_words)
+            .unwrap_or(0);
+        sheet
+            .write_string(sheet_row, 0, row.character.as_str())
+            .map_err(writer)?;
+        sheet
+            .write_string(
+                sheet_row,
+                1,
+                row.actor.clone().unwrap_or_default().as_str(),
+            )
+            .map_err(writer)?;
+        sheet
+            .write_number(sheet_row, 2, f64::from(row.lines))
+            .map_err(writer)?;
+        sheet
+            .write_number(sheet_row, 3, words as f64)
+            .map_err(writer)?;
+        sheet
+            .write_number(sheet_row, 4, f64::from(actor_lines))
+            .map_err(writer)?;
+    }
+    let mut row = (estadillo.rows.len() + 2) as u32;
+    sheet
+        .write_string_with_format(row, 0, "Actor", heading)
+        .map_err(writer)?;
+    sheet
+        .write_string_with_format(row, 1, "Líneas actor", heading)
+        .map_err(writer)?;
+    row += 1;
+    for actor in &estadillo.actors {
+        sheet
+            .write_string(row, 0, actor.actor.clone().unwrap_or_default().as_str())
+            .map_err(writer)?;
+        sheet
+            .write_number(row, 1, f64::from(actor.lines))
+            .map_err(writer)?;
+        row += 1;
+    }
+    sheet.set_column_width(0, 24).map_err(writer)?;
+    sheet.set_column_width(1, 24).map_err(writer)?;
+    Ok(())
 }
 
 fn write_totals_sheet(

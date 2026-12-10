@@ -54,7 +54,7 @@ pub struct StoredCastMember {
 }
 
 /// Estado completo del estudio serializado en `.mr2x`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredProject {
     /// Identificador estable.
@@ -120,6 +120,12 @@ pub struct StoredProject {
     /// Origen del offset: `embedded`, `manual` o `none`.
     #[serde(default)]
     pub tc_offset_source: String,
+    /// Último TC objetivo calibrado (para recalcular el offset al cambiar FPS).
+    #[serde(default)]
+    pub tc_reference_tc: String,
+    /// Segundo de vídeo donde se calibró el TC de referencia.
+    #[serde(default)]
+    pub tc_reference_seconds: f64,
     /// Ruta del vídeo al que se aplicó el offset (para conservar la
     /// calibración manual al reabrir el proyecto).
     #[serde(default)]
@@ -143,6 +149,10 @@ struct ProjectExtra {
     tc_offset_source: String,
     #[serde(default)]
     video_path: String,
+    #[serde(default)]
+    tc_reference_tc: String,
+    #[serde(default)]
+    tc_reference_seconds: f64,
     #[serde(default)]
     cell_colors: BTreeMap<String, String>,
     #[serde(default)]
@@ -177,6 +187,8 @@ pub fn save_project(path: &Path, project: &StoredProject) -> Result<(), StoreErr
         tc_offset_frames: project.tc_offset_frames,
         tc_offset_source: project.tc_offset_source.clone(),
         video_path: project.video_path.clone(),
+        tc_reference_tc: project.tc_reference_tc.clone(),
+        tc_reference_seconds: project.tc_reference_seconds,
         cell_colors: project.cell_colors.clone(),
         color_labels: project.color_labels.clone(),
     };
@@ -321,6 +333,8 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
         dubcard_json: row.get(14)?,
         tc_offset_frames: extra.tc_offset_frames,
         tc_offset_source: extra.tc_offset_source,
+        tc_reference_tc: extra.tc_reference_tc,
+        tc_reference_seconds: extra.tc_reference_seconds,
         video_path: extra.video_path,
         cell_colors: extra.cell_colors,
         color_labels: extra.color_labels,
@@ -520,6 +534,8 @@ mod tests {
             dubcard_json: "{\"title\":\"DEMO\"}".into(),
             tc_offset_frames: 82650,
             tc_offset_source: "manual".into(),
+            tc_reference_tc: "00:55:06:00".into(),
+            tc_reference_seconds: 12.5,
             video_path: "/videos/demo.mov".into(),
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-02T00:00:00Z".into(),
@@ -554,6 +570,8 @@ mod tests {
         assert_eq!(loaded.agenda_json, original.agenda_json);
         assert_eq!(loaded.tc_offset_frames, 82650);
         assert_eq!(loaded.tc_offset_source, "manual");
+        assert_eq!(loaded.tc_reference_tc, "00:55:06:00");
+        assert_eq!(loaded.tc_reference_seconds, 12.5);
         assert_eq!(loaded.video_path, "/videos/demo.mov");
         assert!(is_mr2x(&path));
         let _ = std::fs::remove_file(&path);

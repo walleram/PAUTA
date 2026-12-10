@@ -48,6 +48,8 @@ pub struct MediaStateDto {
     pub width: u32,
     pub height: u32,
     pub has_video: bool,
+    /// FPS del vídeo según libVLC (0 si aún no está disponible).
+    pub fps: f32,
     pub frames: u64,
     pub left_mute: bool,
     pub right_mute: bool,
@@ -71,6 +73,7 @@ impl Default for MediaStateDto {
             width: FRAME_WIDTH,
             height: FRAME_HEIGHT,
             has_video: false,
+            fps: 0.0,
             frames: 0,
             left_mute: false,
             right_mute: false,
@@ -92,13 +95,14 @@ pub fn media_status() -> MediaStatusDto {
     }
 }
 
-/// Lee el `Start TC` embebido en el contenedor (ffprobe o pista MP4 `tmcd`).
+/// Lee FPS reales y `Start TC` embebido del contenedor.
 ///
-/// La UI lo llama al abrir un vídeo para inicializar `tcOffsetFrames` sin
-/// bloquear el arranque de libVLC.
+/// La UI lo llama al abrir un vídeo para inicializar `fps` y `tcOffsetFrames`
+/// sin bloquear el arranque de libVLC. `ffprobe` cubre MOV/MP4/MXF; si no está
+/// disponible, el lector nativo MP4/MOV calcula el FPS desde `stts`.
 #[tauri::command]
-pub fn media_probe_timecode(path: String) -> crate::timecode_meta::StartTimecodeDto {
-    crate::timecode_meta::detect(Path::new(&path))
+pub fn media_probe_metadata(path: String) -> crate::timecode_meta::MediaMetadataDto {
+    crate::timecode_meta::detect_metadata(Path::new(&path))
 }
 
 #[tauri::command]
@@ -451,6 +455,7 @@ impl MediaPlayer {
             let volume = (self.api.audio_get_volume)(self.player);
             let muted = (self.api.audio_get_mute)(self.player) != 0;
             let has_video = (self.api.media_player_has_vout)(self.player) != 0;
+            let fps = (self.api.media_player_get_fps)(self.player);
             let channel = (self.api.audio_get_channel)(self.player);
             MediaStateDto {
                 open: true,
@@ -465,6 +470,7 @@ impl MediaPlayer {
                 width: FRAME_WIDTH,
                 height: FRAME_HEIGHT,
                 has_video,
+                fps,
                 frames,
                 left_mute: self.left_mute.load(Ordering::Relaxed),
                 right_mute: self.right_mute.load(Ordering::Relaxed),
@@ -709,6 +715,7 @@ struct Api {
     media_player_set_position: unsafe extern "C" fn(*mut c_void, f32),
     media_player_get_rate: unsafe extern "C" fn(*mut c_void) -> f32,
     media_player_set_rate: unsafe extern "C" fn(*mut c_void, f32) -> c_int,
+    media_player_get_fps: unsafe extern "C" fn(*mut c_void) -> f32,
     audio_get_volume: unsafe extern "C" fn(*mut c_void) -> c_int,
     audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     audio_get_mute: unsafe extern "C" fn(*mut c_void) -> c_int,
@@ -863,6 +870,10 @@ fn load_api() -> Option<Api> {
         media_player_set_rate: symbol!(
             "libvlc_media_player_set_rate",
             unsafe extern "C" fn(*mut c_void, f32) -> c_int
+        ),
+        media_player_get_fps: symbol!(
+            "libvlc_media_player_get_fps",
+            unsafe extern "C" fn(*mut c_void) -> f32
         ),
         audio_get_volume: symbol!(
             "libvlc_audio_get_volume",

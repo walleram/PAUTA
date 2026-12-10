@@ -1,13 +1,15 @@
 import { formatNumber } from "../lib/format";
+import { formatMinutes } from "../lib/timecode";
 import type { ProjectCounters } from "../types";
 
 interface StatusBarProps {
   counters: ProjectCounters;
   selection?: string;
   message?: string;
+  estimatedMinutes?: number;
 }
 
-export function StatusBar({ counters, selection, message }: StatusBarProps) {
+export function StatusBar({ counters, selection, message, estimatedMinutes }: StatusBarProps) {
   return (
     <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface-1 px-3 text-[10px] text-ink-3">
       <span className="flex items-center gap-1.5">
@@ -35,6 +37,14 @@ export function StatusBar({ counters, selection, message }: StatusBarProps) {
       <span className="hidden sm:inline">
         <strong className="font-mono font-medium tabular-nums text-ink-2">{counters.characters}</strong> personajes
       </span>
+      {estimatedMinutes !== undefined ? (
+        <>
+          <span className="text-line-strong">·</span>
+          <span className="text-info">
+            Est. <strong className="font-mono font-medium tabular-nums">{formatMinutes(estimatedMinutes)}</strong>
+          </span>
+        </>
+      ) : null}
 
       {counters.missingTc > 0 ? (
         <button

@@ -158,7 +158,7 @@ export interface BreakdownRequest {
   tolerant: boolean;
   longLineThreshold: number;
   shortLineThreshold: number;
-  mode?: "adaptive" | "character" | "repautar";
+  mode?: "adaptive" | "smart" | "character" | "repautar";
   startLine?: number;
 }
 
@@ -234,7 +234,8 @@ export interface ExportRequest {
     | "xlm"
     | "dubcard-bmp"
     | "agenda-pdf"
-    | "agenda-csv";
+    | "agenda-csv"
+    | "estadillo-txt";
   kind?: string;
   includeTranslation?: boolean;
   pdfCharacter?: string;
@@ -299,6 +300,8 @@ export interface StoredProject {
   dubcardJson: string;
   tcOffsetFrames?: number;
   tcOffsetSource?: "none" | "embedded" | "manual";
+  tcReferenceTc?: string;
+  tcReferenceSeconds?: number;
   videoPath?: string;
   createdAt: string;
   updatedAt: string;
@@ -385,6 +388,7 @@ export interface MediaStateDto {
   width: number;
   height: number;
   hasVideo: boolean;
+  fps: number;
   frames: number;
   leftMute: boolean;
   rightMute: boolean;
@@ -405,9 +409,16 @@ export interface StartTimecodeDto {
   source: "ffprobe" | "mp4-tmcd" | "none";
 }
 
-/** Lee el Start TC embebido en el contenedor (ffprobe / pista tmcd MP4). */
-export async function mediaProbeTimecode(path: string): Promise<StartTimecodeDto | null> {
-  return call<StartTimecodeDto>("media_probe_timecode", { path });
+export interface MediaMetadataDto {
+  /** FPS real detectado (23.976, 24, 25, 29.97, 30, 50, 59.94, 60…). */
+  fps: number | null;
+  fpsSource: "ffprobe" | "mp4-stts" | "none";
+  startTimecode: StartTimecodeDto;
+}
+
+/** Lee FPS y Start TC embebidos en el contenedor (ffprobe / átomos MP4). */
+export async function mediaProbeMetadata(path: string): Promise<MediaMetadataDto | null> {
+  return call<MediaMetadataDto>("media_probe_metadata", { path });
 }
 
 export async function mediaOpen(path: string): Promise<MediaStateDto | null> {
@@ -454,6 +465,28 @@ export async function mediaFrame(): Promise<ArrayBuffer | null> {
     console.warn("[PAU◉TA] frame VLC fallido", error);
     return null;
   }
+}
+
+export interface SeriesRememberDto {
+  series: string;
+  characters: number;
+  episodes: number;
+}
+
+export async function seriesCastLoad(series: string): Promise<Record<string, string> | null> {
+  return call<Record<string, string>>("series_cast_load", { series });
+}
+
+export async function seriesCastRemember(
+  series: string,
+  episode: string,
+  cast: Array<{ character: string; actor: string }>,
+): Promise<SeriesRememberDto | null> {
+  return call<SeriesRememberDto>("series_cast_remember", { series, episode, cast });
+}
+
+export async function seriesCastList(): Promise<string[] | null> {
+  return call<string[]>("series_cast_list");
 }
 
 export interface LegacyProjectRequest {

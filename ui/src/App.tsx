@@ -115,6 +115,8 @@ function StudioApp() {
     canUndo,
     canRedo,
     selectTake,
+    setFps,
+    roomRate,
   } = useStudio();
   const {
     hasMedia,
@@ -130,7 +132,7 @@ function StudioApp() {
   const [layout, setLayout] = useState<LayoutMode>(getInitialLayout);
   const [sidebarVisible, setSidebarVisible] = useState(getInitialSidebarVisible);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [pautadoMode, setPautadoMode] = useState<"adaptive" | "character" | null>(null);
+  const [pautadoMode, setPautadoMode] = useState<"adaptive" | "smart" | "character" | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
   const [importPreview, setImportPreview] = useState<ImportDto | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -424,7 +426,8 @@ function StudioApp() {
       | "xlm"
       | "dubcard-bmp"
       | "agenda-pdf"
-      | "agenda-csv",
+      | "agenda-csv"
+      | "estadillo-txt",
   ) => {
     if (!isTauri) {
       notify("La exportación está disponible en la app de escritorio");
@@ -925,6 +928,12 @@ function StudioApp() {
         run: () => setPautadoMode("adaptive"),
       },
       {
+        id: "tools.pautadoSmart",
+        label: "Pautado inteligente (8–10 líneas)…",
+        group: "Comandos especiales",
+        run: () => setPautadoMode("smart"),
+      },
+      {
         id: "tools.exportPdf",
         label: "Exportar PDF de atril…",
         group: "Exportar",
@@ -941,6 +950,12 @@ function StudioApp() {
         label: "Exportar subtítulos SRT…",
         group: "Exportar",
         run: () => void runExport("srt"),
+      },
+      {
+        id: "tools.exportEstadilloTxt",
+        label: "Exportar Estadillo completo (.txt)…",
+        group: "Exportar",
+        run: () => void runExport("estadillo-txt"),
       },
       {
         id: "project.close",
@@ -984,8 +999,9 @@ function StudioApp() {
       <TitleBar
         project={snapshot.title}
         tc={titleTc}
-        fps={Number.parseFloat(snapshot.fps) || 25}
+        fps={snapshot.fps}
         dropFrame={snapshot.dropFrame}
+        onFpsChange={setFps}
         saveState={saveState}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -1033,6 +1049,7 @@ function StudioApp() {
         onImportCnv={() => void importCnv()}
         onBackups={() => setBackupOpen(true)}
         onPautado={() => setPautadoMode("adaptive")}
+        onPautadoSmart={() => setPautadoMode("smart")}
         onPautadoCharacter={() => setPautadoMode("character")}
         onTextTool={(action) => void runTextTool(action)}
         onExport={(format) => void runExport(format)}
@@ -1142,6 +1159,9 @@ function StudioApp() {
           counters={snapshot.counters}
           selection={activeTake ? `Take ${activeTake.key}` : undefined}
           message={message}
+          estimatedMinutes={Math.ceil(
+            (snapshot.counters.effective * 60) / Math.max(1, roomRate),
+          )}
         />
       ) : null}
 

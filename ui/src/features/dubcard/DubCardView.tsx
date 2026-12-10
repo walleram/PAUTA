@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../components/Icons";
 import { useStudio } from "../../state/StudioContext";
-import { downloadDataUrl } from "../../lib/download";
+import { downloadDataUrl, downloadText, slug, toCsv } from "../../lib/download";
+import { exportSave, isTauri } from "../../lib/ipc";
 
 export function DubCardView() {
-  const { snapshot, dubCard, buildDubCard, notify } = useStudio();
+  const { snapshot, dubCard, buildDubCard, buildExportRequest, notify } = useStudio();
   const [actorCount, setActorCount] = useState(() =>
     Math.min(10, Math.max(4, Math.round(snapshot.settings.dubcardActors))),
   );
@@ -23,6 +24,40 @@ export function DubCardView() {
   }, [dubCard, snapshot.dubCardActors, actorCount]);
 
   const canExport = actors.length >= 4;
+
+  const exportCsv = () => {
+    if (!canExport) {
+      notify("La DubCard necesita al menos 4 actores para exportar");
+      return;
+    }
+    const rows: Array<Array<string | number>> = [
+      ["DUBCARD", snapshot.title],
+      ["Subtítulo", snapshot.subtitle],
+      ["Dirección", snapshot.director],
+      ["Ayudante", snapshot.assistant],
+      ["Traducción", snapshot.translator],
+      ["Mezcla", snapshot.mixer],
+      [],
+      ["Personaje(s)", "Actor", "Takes"],
+      ...actors.map((actor) => [actor.characters.join(" / "), actor.actor, actor.takes]),
+    ];
+    downloadText(
+      `${slug(snapshot.title)} DUBCARD.csv`,
+      toCsv(rows),
+      "text/csv;charset=utf-8",
+    );
+    notify("DubCard exportada a CSV");
+  };
+
+  const exportXlsx = () => {
+    if (!isTauri) {
+      notify("La exportación XLSX está disponible en la app de escritorio");
+      return;
+    }
+    void exportSave(buildExportRequest("xlsx")).then((dto) => {
+      if (dto) notify(`DubCard / libro Excel exportado · ${dto.path}`);
+    });
+  };
 
   const exportPng = () => {
     if (!canExport) {
@@ -121,6 +156,14 @@ export function DubCardView() {
             <button type="button" className="pt-button h-7 px-2" onClick={exportPng}>
               <Icon name="download" size={12} />
               PNG
+            </button>
+            <button type="button" className="pt-button h-7 px-2" onClick={exportCsv}>
+              <Icon name="download" size={12} />
+              CSV
+            </button>
+            <button type="button" className="pt-button h-7 px-2" onClick={exportXlsx}>
+              <Icon name="download" size={12} />
+              XLSX
             </button>
             <button
               type="button"

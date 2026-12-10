@@ -668,8 +668,8 @@ input.mr2-readout {
 .mr2-console {
   background:
     radial-gradient(ellipse at 50% 0%, rgb(37 99 235 / 9%), transparent 62%),
-    linear-gradient(180deg, #0b0e14 0%, #0d1017 58%, #080a0f 100%);
-  border-top: 1px solid #232a36;
+    linear-gradient(180deg, #11141b 0%, #0f131a 58%, #0b0e14 100%);
+  border-top: 1px solid #334155;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 4%),
     0 -12px 32px rgb(0 0 0 / 38%);
@@ -677,8 +677,8 @@ input.mr2-readout {
 }
 
 .mr2-console-frame {
-  background: linear-gradient(180deg, #11151d 0%, #0c1016 100%);
-  border: 1px solid #252c38;
+  background: linear-gradient(180deg, #151b24 0%, #10141b 100%);
+  border: 1px solid #334155;
   border-radius: 9px;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 4%),
@@ -694,14 +694,14 @@ input.mr2-readout {
   align-items: stretch;
   justify-content: flex-start;
   gap: 2px;
-  background: #161920;
-  border: 1px solid #282d3a;
+  background: #1e2430;
+  border: 1px solid #475569;
   border-radius: 7px;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 5%),
+    inset 0 1px 0 rgb(255 255 255 / 8%),
     0 1px 0 #05070a,
-    0 3px 7px rgb(0 0 0 / 28%);
-  color: #dbe4f0;
+    0 3px 7px rgb(0 0 0 / 34%);
+  color: #f1f5f9;
   font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
   font-size: 11px;
   line-height: 1;
@@ -716,18 +716,18 @@ input.mr2-readout {
 }
 
 .mr2-key:hover {
-  background: #1b1f28;
-  border-color: #3a4352;
+  background: #252c3a;
+  border-color: #94a3b8;
   filter: none;
 }
 
 .mr2-key:active,
 .mr2-key[data-pressed="true"] {
-  background: #10131a;
-  border-color: #2563eb;
+  background: #11141b;
+  border-color: #60a5fa;
   box-shadow:
-    inset 0 0 0 1px rgb(37 99 235 / 38%),
-    0 0 16px rgb(37 99 235 / 22%);
+    inset 0 0 0 1px rgb(96 165 250 / 45%),
+    0 0 16px rgb(59 130 246 / 30%);
   transform: translateY(1px);
 }
 
@@ -735,7 +735,7 @@ input.mr2-readout {
   position: absolute;
   top: 4px;
   left: 5px;
-  color: #7d8ba1;
+  color: #94a3b8;
   font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
   font-size: 8px;
   font-weight: 600;
@@ -749,7 +749,7 @@ input.mr2-readout {
   align-items: center;
   justify-content: center;
   min-height: 0;
-  color: #c8d3e3;
+  color: #f1f5f9;
 }
 
 .mr2-key-inline {
@@ -757,19 +757,19 @@ input.mr2-readout {
 }
 
 .mr2-key-sub {
-  color: #7f8da2;
+  color: #cbd5e1;
   font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
   font-size: 8px;
 }
 
 .mr2-key-main {
-  color: #e8eef8;
+  color: #f8fafc;
 }
 
 .mr2-cmd {
   justify-content: center;
-  background: linear-gradient(180deg, #121720 0%, #0e1219 100%);
-  color: #d7e1ef;
+  background: linear-gradient(180deg, #222b3a 0%, #18202c 100%);
+  color: #f1f5f9;
   text-shadow: none;
 }
 
@@ -788,7 +788,7 @@ input.mr2-readout {
   justify-content: center;
   overflow: hidden;
   padding: 0 2px;
-  color: #cbd6e6;
+  color: #f1f5f9;
   font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
   font-size: clamp(8px, 0.55vw, 10px);
   font-weight: 600;
@@ -802,15 +802,18 @@ input.mr2-readout {
   justify-content: center;
   gap: 3px;
   min-width: 0;
-  background: #0a0d12;
-  border: 1px solid #222a36;
+  background: #141922;
+  border: 1px solid #475569;
   border-radius: 6px;
-  box-shadow: inset 0 2px 6px rgb(0 0 0 / 65%);
+  box-shadow:
+    inset 0 2px 6px rgb(0 0 0 / 65%),
+    0 1px 0 rgb(255 255 255 / 4%);
+  color: #f1f5f9;
   padding: 4px 6px;
 }
 
 .mr2-tech-value {
-  color: #e8efff;
+  color: #f8fafc;
   font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
@@ -835,7 +838,7 @@ input.mr2-readout {
 }
 
 .mr2-tech-label {
-  color: #6f7d92;
+  color: #cbd5e1;
   font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
   font-size: 6px;
   font-weight: 600;
@@ -860,6 +863,13 @@ input.mr2-readout {
 .mr2-sync-badge-warn {
   background: rgb(245 158 11 / 14%);
   color: #fbbf24;
+}
+
+.mr2-sync-badge-auto {
+  background: rgb(22 163 74 / 18%);
+  color: #4ade80;
+  line-height: 1.05;
+  white-space: normal;
 }
 
 .mr2-source-cell {
@@ -968,10 +978,10 @@ input.mr2-readout {
 
 .mr2-fps-chip {
   flex-shrink: 0;
-  border: 1px solid #263040;
+  border: 1px solid #52607a;
   border-radius: 999px;
-  background: #0d1118;
-  color: #7f8da2;
+  background: #1e2430;
+  color: #f1f5f9;
   font-family: "JetBrains Mono", "Lucida Console", Menlo, monospace;
   font-size: 7px;
   letter-spacing: 0.08em;
@@ -992,10 +1002,10 @@ input.mr2-readout {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  border: 1px solid #282f3c;
+  border: 1px solid #475569;
   border-radius: 6px;
-  background: #161a22;
-  color: #aab7ca;
+  background: #1e2430;
+  color: #f1f5f9;
   font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
   font-size: 7.5px;
   font-weight: 600;
@@ -1005,19 +1015,19 @@ input.mr2-readout {
 }
 
 .mr2-mini-btn:hover {
-  background: #1d222c;
-  border-color: #3a4352;
-  color: #e2e9f4;
+  background: #252c3a;
+  border-color: #94a3b8;
+  color: #ffffff;
 }
 
 .mr2-mini-btn:active {
-  background: #10131a;
-  border-color: #2563eb;
+  background: #11141b;
+  border-color: #60a5fa;
   transform: translateY(1px);
 }
 
 .mr2-mini-btn-accent {
-  color: #93c5fd;
+  color: #bfdbfe;
 }
 
 .mr2-mini-sep {
@@ -1118,10 +1128,10 @@ input.mr2-readout {
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
-  border: 1px solid #282f3c;
+  border: 1px solid #475569;
   border-radius: 6px;
-  background: #1c202b;
-  color: #c3cedd;
+  background: #1e2430;
+  color: #f1f5f9;
   font-family: Inter, "Segoe UI", ui-sans-serif, sans-serif;
   font-size: 8.5px;
   font-weight: 600;
@@ -1133,19 +1143,19 @@ input.mr2-readout {
 }
 
 .mr2-action:hover {
-  background: #232836;
-  border-color: #3a4354;
-  color: #eef3fa;
+  background: #252c3a;
+  border-color: #94a3b8;
+  color: #ffffff;
 }
 
 .mr2-action:active {
-  background: #171b24;
+  background: #11141b;
   transform: translateY(1px);
 }
 
 .mr2-action svg {
   flex-shrink: 0;
-  color: #7f8da2;
+  color: #cbd5e1;
 }
 
 .mr2-action-primary {
@@ -1287,6 +1297,11 @@ input.mr2-readout {
 .mr2-status-chip-accent {
   border-color: rgb(245 158 11 / 30%);
   color: #fbbf24;
+}
+
+.mr2-status-chip-auto {
+  border-color: rgb(74 222 128 / 35%);
+  color: #4ade80;
 }
 
 .mr2-status-wave {

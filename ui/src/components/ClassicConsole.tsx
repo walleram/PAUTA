@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BrandMark } from "./Brand";
+import { FpsSelector } from "./FpsSelector";
 import { Icon } from "./Icons";
 import { macroBank } from "../data/demo";
 import { cx } from "../lib/format";
@@ -17,6 +18,11 @@ interface ClassicConsoleProps {
   counters: ProjectCounters;
   rolls: number;
   fps: string;
+  onFpsChange: (fps: string) => void;
+  rate: number;
+  onRateChange: (rate: number) => void;
+  audioMode: "audio1" | "audio2" | "stereo";
+  onAudioMode: (mode: "audio1" | "audio2" | "stereo") => void;
   takeMode: TakeMode;
   shortTcMinutes: boolean;
   onToggleShortTc?: () => void;
@@ -130,6 +136,11 @@ export function ClassicConsole({
   counters,
   rolls,
   fps,
+  onFpsChange,
+  rate,
+  onRateChange,
+  audioMode,
+  onAudioMode,
   takeMode,
   shortTcMinutes,
   onToggleShortTc,
@@ -179,7 +190,6 @@ export function ClassicConsole({
     };
   }, []);
 
-  const fpsNumber = Math.round(Number.parseFloat(fps) || 25);
   const zeroLabel =
     takeMode === "SOLO TC" ? "SOLO TC" : takeMode === "REPLACE TC" ? "REPLACE TC" : "PEGAR TAKE";
 
@@ -502,21 +512,30 @@ export function ClassicConsole({
                 <span className="mr2-sync-badge mr2-sync-badge-warn" title="Calibra con Syncro / TC">
                   SIN TC EMBEBIDO · CALIBRAR
                 </span>
-              ) : tcOffsetSource !== "none" ? (
+              ) : tcOffsetSource === "embedded" ? (
+                <span
+                  className="mr2-sync-badge mr2-sync-badge-auto"
+                  title={`Start TC embebido · offset ${tcOffsetFrames} frames`}
+                >
+                  SINCRO AUTO (METADATOS)
+                </span>
+              ) : tcOffsetSource === "manual" ? (
                 <span className="mr2-sync-badge" title={`Offset ${tcOffsetFrames} frames`}>
-                  TC {tcOffsetSource === "embedded" ? "EMB" : "MAN"} {tcOffsetFrames >= 0 ? "+" : ""}
+                  TC MANUAL {tcOffsetFrames >= 0 ? "+" : ""}
                   {tcOffsetFrames} f
                 </span>
               ) : null}
             </div>
-            <TechReadout
-              value={fpsNumber}
-              label="FPS"
-              fill={18}
-              title={`${fps} fps`}
-              gridColumn={5}
-              gridRow={3}
-            />
+            <div style={{ gridColumn: 5, gridRow: 3 }} className="min-h-0">
+              <FpsSelector
+                fps={fps}
+                onChange={onFpsChange}
+                variant="classic"
+                placement="up"
+                align="right"
+                className="h-full"
+              />
+            </div>
 
             <button
               type="button"
@@ -591,7 +610,27 @@ export function ClassicConsole({
               <span className="mr2-count-label">TAKES</span>
               <span className="mr2-counter">{counters.effective}</span>
             </div>
-            <span className="mr2-fps-chip">{fpsNumber} FPS</span>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={rate}
+                onChange={(event) => onRateChange(Number(event.target.value))}
+                className="mr2-fps-chip cursor-pointer bg-[#1e2430] text-[#f1f5f9]"
+                title="Velocidad de reproducción · atajos 4/5/6"
+              >
+                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => (
+                  <option key={value} value={value}>
+                    {value}×
+                  </option>
+                ))}
+              </select>
+              <FpsSelector
+                fps={fps}
+                onChange={onFpsChange}
+                variant="classic-chip"
+                placement="up"
+                align="right"
+              />
+            </div>
           </div>
 
           <div className="mr2-transport-row">
@@ -632,6 +671,25 @@ export function ClassicConsole({
               <Icon name="loop-out" size={11} />
               <span>OUT</span>
             </button>
+          </div>
+
+          <div className="mr2-source-toggle" title="Aislar pista/canal de audio">
+            {(
+              [
+                ["audio1", "Audio1"],
+                ["audio2", "Audio2"],
+                ["stereo", "Estéreo"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                data-active={audioMode === mode}
+                onClick={() => onAudioMode(mode)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           <div className="mr2-channel-row">
