@@ -1,36 +1,10 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icons";
 import { useStudio } from "../../state/StudioContext";
+import { colorMeta } from "../../lib/colors";
 import { cx, formatNumber } from "../../lib/format";
+import { ColorPaletteBar } from "./ColorPaletteBar";
 import type { GraphMark, GraphRow } from "../../types";
-
-/** Paleta fija heredada de MR2: colores vivos para las barras del gráfico. */
-const MR2_COLORS = [
-  "#0000ff",
-  "#ff0000",
-  "#ffff00",
-  "#00b050",
-  "#ff8000",
-  "#00b0f0",
-  "#ff00ff",
-  "#7030a0",
-  "#008000",
-  "#800000",
-  "#008080",
-  "#000080",
-  "#808000",
-  "#c0c0c0",
-  "#ff99cc",
-  "#993300",
-  "#3366ff",
-  "#cc0000",
-  "#99cc00",
-  "#ffcc00",
-  "#cc99ff",
-  "#00cccc",
-  "#666666",
-  "#111111",
-];
 
 const markOptions: Array<{ value: GraphMark; label: string }> = [
   { value: "X", label: "X" },
@@ -44,15 +18,6 @@ const markOptions: Array<{ value: GraphMark; label: string }> = [
 type ReportKind = "colors" | "characters" | "actors";
 type Tab = "personajes" | number;
 
-function isLightColor(color: string): boolean {
-  if (!color.startsWith("#") || color.length !== 7) return false;
-  const r = Number.parseInt(color.slice(1, 3), 16);
-  const g = Number.parseInt(color.slice(3, 5), 16);
-  const b = Number.parseInt(color.slice(5, 7), 16);
-  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return false;
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150;
-}
-
 function takesOf(row: GraphRow, takeKeys: string[]): string[] {
   return takeKeys.filter((key) => row.marks[key] !== undefined);
 }
@@ -63,13 +28,15 @@ export function ClassicGraphView() {
     applyMark,
     setCastMember,
     setCharacterColor,
+    setCellColor,
     refresh,
     notify,
   } = useStudio();
   const [tab, setTab] = useState<Tab>(0);
   const [selectedMark, setSelectedMark] = useState<GraphMark>("X");
   const [clearMode, setClearMode] = useState(false);
-  const [paletteFor, setPaletteFor] = useState<string | null>(null);
+  const [selectedColorHex, setSelectedColorHex] = useState("");
+  const [paintMode, setPaintMode] = useState<"mark" | "color">("mark");
   const [castOpen, setCastOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [report, setReport] = useState<ReportKind | null>(null);
@@ -115,6 +82,18 @@ export function ClassicGraphView() {
     return totals;
   }, [rows, takeKeys]);
 
+  const colorCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      for (const key of takeKeys) {
+        if (row.marks[key] === undefined) continue;
+        const color = (row.cellColors[key] ?? row.color).toLowerCase();
+        counts[color] = (counts[color] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [rows, takeKeys]);
+
   const revisionKeys = useMemo(
     () => new Set(snapshot.takes.filter((take) => take.state === "revision").map((take) => take.key)),
     [snapshot.takes],
@@ -149,30 +128,45 @@ export function ClassicGraphView() {
         }),
       ].join("\n\n");
     }
-    const byColor = new Map<string, GraphRow[]>();
+    const byColor = new Map<string, Array<{ row: GraphRow; takes: string[] }>>();
     for (const row of rows) {
-      byColor.set(row.color, [...(byColor.get(row.color) ?? []), row]);
+      for (const key of takeKeys) {
+        if (row.marks[key] === undefined) continue;
+        const color = (row.cellColors[key] ?? row.color).toLowerCase();
+        const entries = byColor.get(color) ?? [];
+        const existing = entries.find((entry) => entry.row.character === row.character);
+        if (existing) existing.takes.push(key);
+        else entries.push({ row, takes: [key] });
+        byColor.set(color, entries);
+      }
     }
     return [
       "RECUENTO DE TAKES x PERSONAJE (POR COLORES)",
       "(Preparado para copiar y pegar en Excel con columnas separadas)",
       "",
-      ...Array.from(byColor.entries()).map(([color, list]) => {
-        return `COLOR SELECCIONADO · ${color}\n${list
-          .map((row) => `${row.character} (${row.total}): ${takesOf(row, takeKeys).join(", ") || "—"}`)
+      ...Array.from(byColor.entries()).map(([color, entries]) => {
+        const meta = colorMeta(color);
+        return `COLOR SELECCIONADO · ${meta?.name ?? "Personalizado"} · ${color}\n${entries
+          .map(({ row, takes }) => `${row.character} (${takes.length}): ${takes.join(", ")}`)
           .join("\n")}`;
       }),
     ].join("\n\n");
   }, [report, rows, takeKeys]);
 
-  const applyColor = (color: string) => {
-    if (!paletteFor) return;
-    setCharacterColor(paletteFor, color);
-    notify(`Color de ${paletteFor} actualizado en todos sus takes`);
-    setPaletteFor(null);
+  const applyRowColor = (character: string) => {
+    if (!selectedColorHex) {
+      notify("Selecciona un color en la paleta para pintar la fila");
+      return;
+    }
+    setCharacterColor(character, selectedColorHex);
+    notify(`${character} coloreado con ${colorMeta(selectedColorHex)?.name ?? selectedColorHex}`);
   };
 
   const cellClick = (row: GraphRow, key: string) => {
+    if (paintMode === "color") {
+      setCellColor(row.character, key, selectedColorHex || null);
+      return;
+    }
     applyMark(row.character, key, clearMode ? null : selectedMark);
   };
 
@@ -236,8 +230,8 @@ export function ClassicGraphView() {
             <button
               key={row.character}
               type="button"
-              title={row.character}
-              onClick={() => setPaletteFor(row.character)}
+              title={`${row.character} · ${colorMeta(row.color)?.name ?? row.color}`}
+              onClick={() => applyRowColor(row.character)}
               className="h-3 w-4 shrink-0 border border-black/40"
               style={{ background: row.color }}
             />
@@ -248,35 +242,15 @@ export function ClassicGraphView() {
         </span>
       </div>
 
-      {paletteFor ? (
-        <div className="shrink-0 border-b border-[#6a6a66] bg-[#0000b8] px-2 py-1.5 text-white">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[12px] font-bold tracking-wide">COLOR SELECCIONADO</span>
-            <span className="font-mono text-[10px] text-white/85">{paletteFor}</span>
-            <span className="text-[10px] text-white/75">· se aplica a todos sus takes</span>
-            <button
-              type="button"
-              className="ml-auto border border-white/50 px-1.5 py-0.5 text-[10px] hover:bg-white/15"
-              onClick={() => setPaletteFor(null)}
-            >
-              Cerrar
-            </button>
-          </div>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {MR2_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                title={color}
-                aria-label={`Aplicar color ${color}`}
-                onClick={() => applyColor(color)}
-                className="h-5 w-7 border border-black/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.5)] hover:scale-110"
-                style={{ background: color }}
-              />
-            ))}
-          </div>
-        </div>
-      ) : null}
+      <ColorPaletteBar
+        selectedHex={selectedColorHex}
+        onSelect={setSelectedColorHex}
+        counts={colorCounts}
+        paintMode={paintMode}
+        onPaintMode={setPaintMode}
+        variant="classic"
+        hint="Clic en ● de la fila aplica el color · modo Celdas pinta un take concreto · clic derecho en Celdas borra el color."
+      />
 
       <div className="flex shrink-0 items-end gap-1 border-b border-[#8c8c88] bg-[#d4d0c8] px-2 pt-1.5 text-[11px]">
         <button
@@ -376,7 +350,7 @@ export function ClassicGraphView() {
                         <button
                           type="button"
                           title={`Color de ${row.character}`}
-                          onClick={() => setPaletteFor(row.character)}
+                          onClick={() => applyRowColor(row.character)}
                           className="m-auto block h-5 w-16 border border-[#555]"
                           style={{ background: row.color }}
                         />
@@ -438,26 +412,53 @@ export function ClassicGraphView() {
                   {pageRows.map((row) => (
                     <tr key={row.character} className="h-[15px]">
                       <th className="sticky left-0 z-10 w-[170px] border border-[#999] bg-[#f6f4f0] px-1.5 py-0 text-left text-[10px] font-semibold">
-                        <span className="mr-1 inline-block h-2 w-3 border border-black/30 align-middle" style={{ background: row.color }} />
+                        <button
+                          type="button"
+                          onClick={() => applyRowColor(row.character)}
+                          title={
+                            selectedColorHex
+                              ? `Aplicar ${colorMeta(selectedColorHex)?.name ?? selectedColorHex} a ${row.character}`
+                              : "Selecciona un color en la paleta para pintar la fila"
+                          }
+                          className="mr-1 inline-block h-2.5 w-3.5 border border-black/30 align-middle hover:scale-110"
+                          style={{ background: row.color }}
+                        />
                         {row.character}
                         <span className="ml-1 font-mono text-[9px] font-normal text-[#666]">({row.total})</span>
                       </th>
                       {takeKeys.map((key) => {
                         const mark = row.marks[key];
-                        const light = isLightColor(row.color);
+                        const cellColor = row.cellColors?.[key] ?? "";
+                        const effectiveColor = cellColor || row.color;
+                        const meta = colorMeta(effectiveColor);
+                        const painted = Boolean(mark || cellColor);
                         return (
                           <td key={key} className="border border-[#c9c5bd] p-0">
                             <button
                               type="button"
-                              title={`${row.character} · TAKE ${key} · ${mark ?? "sin marca"}`}
+                              title={`${row.character} · TAKE ${key} · ${mark ?? "sin marca"}${
+                                cellColor ? ` · ${meta?.name ?? cellColor}` : ""
+                              } · ${
+                                paintMode === "color"
+                                  ? "clic pinta, clic derecho borra color"
+                                  : "clic marca, clic derecho limpia"
+                              }`}
                               aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"}`}
                               onClick={() => cellClick(row, key)}
                               onContextMenu={(event) => {
                                 event.preventDefault();
-                                applyMark(row.character, key, null);
+                                if (paintMode === "color") {
+                                  setCellColor(row.character, key, null);
+                                } else {
+                                  applyMark(row.character, key, null);
+                                }
                               }}
-                              className="flex h-[15px] w-full items-center justify-center text-[8px] font-bold leading-none"
-                              style={mark ? { background: row.color, color: light ? "#111" : "#fff" } : undefined}
+                              className="flex h-[15px] w-full items-center justify-center text-[8px] font-bold leading-none hover:brightness-110"
+                              style={
+                                painted
+                                  ? { background: effectiveColor, color: meta?.textHex ?? "#FFFFFF" }
+                                  : undefined
+                              }
                             >
                               {mark && mark !== "X" ? mark : ""}
                             </button>
@@ -514,7 +515,9 @@ export function ClassicGraphView() {
               Ninguno
             </button>
             <span className="ml-auto text-[10px] text-[#444]">
-              Clic aplica la marca · clic derecho limpia
+              {paintMode === "color"
+                ? "Modo celdas: clic pinta el color · clic derecho lo borra"
+                : "Clic aplica la marca · clic derecho limpia"}
             </span>
           </div>
         </div>
@@ -541,7 +544,7 @@ export function ClassicGraphView() {
                       title={`Color de ${member.character}`}
                       className="h-3 w-5 border border-[#555]"
                       style={{ background: member.color }}
-                      onClick={() => setPaletteFor(member.character)}
+                      onClick={() => applyRowColor(member.character)}
                     />
                     <span className="truncate text-[11px] font-semibold">{member.character}</span>
                     <span className="ml-auto font-mono text-[10px] text-[#555]">{member.takes} tk</span>

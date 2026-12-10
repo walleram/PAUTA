@@ -18,6 +18,7 @@ import {
   insertMacros,
 } from "../data/demo";
 import { analyzeLocally, initialSnapshot, markKey, updateSnapshotMark } from "../lib/analysis";
+import { CONVOCATION_COLORS, normalizeHexColor } from "../lib/colors";
 import { planAgendaLocally } from "../lib/agenda";
 import { sanitizeScriptText } from "../lib/script";
 import {
@@ -72,6 +73,9 @@ interface StudioContextValue {
   setTakeState: (key: string, state: TakeState) => void;
   marks: Record<string, GraphMark | "NONE">;
   applyMark: (character: string, take: string, mark: GraphMark | null) => void;
+  /** Overrides de color por celda (`personaje\0take -> #RRGGBB`). */
+  cellColors: Record<string, string>;
+  setCellColor: (character: string, take: string, color: string | null) => void;
   agenda: Convocation[];
   setAgenda: (agenda: Convocation[]) => void;
   agendaPlan: AgendaPlan;
@@ -148,6 +152,7 @@ export interface BackupEntry {
   fps: string;
   dropFrame: boolean;
   settingsContent: string;
+  cellColors: Record<string, string>;
   tcOffsetFrames: number;
   tcOffsetSource: TcOffsetSource;
   videoPath: string;
@@ -160,6 +165,14 @@ function marksToRequest(marks: Record<string, GraphMark | "NONE">): AnalyzeReque
     const [character, take] = key.split("\u0000");
     if (!character || !take) return [];
     return [{ character, take, mark: mark === "NONE" ? ("" as const) : mark }];
+  });
+}
+
+function cellColorsToRequest(cellColors: Record<string, string>): AnalyzeRequest["cellColors"] {
+  return Object.entries(cellColors).flatMap(([key, color]) => {
+    const [character, take] = key.split("\u0000");
+    if (!character || !take || !color) return [];
+    return [{ character, take, color }];
   });
 }
 
@@ -183,6 +196,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [cast, setCast] = useState<CastMember[]>([]);
   const [takeStates, setTakeStates] = useState<Record<string, TakeState>>({});
   const [marks, setMarks] = useState<Record<string, GraphMark | "NONE">>({});
+  const [cellColors, setCellColors] = useState<Record<string, string>>({});
   const [revisionPolicy, setRevisionPolicy] = useState<"latest" | "all" | "base">("latest");
   const [activeTakeKey, setActiveTakeKey] = useState("");
   const [saveState, setSaveState] = useState<SaveState>("saved");
@@ -233,10 +247,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       team,
       cast,
       marks: marksToRequest(marks),
+      cellColors: cellColorsToRequest(cellColors),
       takeStates,
       revisionPolicy,
     }),
-    [scriptText, settingsContent, fps, dropFrame, projectTitle, projectSubtitle, team, cast, marks, takeStates, revisionPolicy],
+    [scriptText, settingsContent, fps, dropFrame, projectTitle, projectSubtitle, team, cast, marks, cellColors, takeStates, revisionPolicy],
   );
 
   const localSnapshot = useMemo(() => analyzeLocally(request), [request]);
@@ -447,7 +462,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         {
           character,
           actor,
-          color: `var(--pt-character-${(current.length % 8) + 1})`,
+          color:
+            CONVOCATION_COLORS[current.length % CONVOCATION_COLORS.length]?.hex ?? "#00b050",
           pending: 0,
         },
       ];
@@ -456,25 +472,58 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setCharacterColor = useCallback((character: string, color: string) => {
+    const normalized = normalizeHexColor(color) || color;
     setCast((current) =>
-      current.map((member) => (member.character === character ? { ...member, color } : member)),
+      current.map((member) => (member.character === character ? { ...member, color: normalized } : member)),
     );
+    setCellColors((current) => {
+      const next = { ...current };
+      for (const key of Object.keys(next)) {
+        if (key.startsWith(`${character}\u0000`)) delete next[key];
+      }
+      return next;
+    });
     setSnapshot((current) => ({
       ...current,
       characters: current.characters.map((member) =>
-        member.character === character ? { ...member, color } : member,
+        member.character === character ? { ...member, color: normalized } : member,
       ),
       graph: {
         ...current.graph,
         rows: current.graph.rows.map((row) =>
-          row.character === character ? { ...row, color } : row,
+          row.character === character ? { ...row, color: normalized, cellColors: {} } : row,
         ),
       },
       estadillo: {
         ...current.estadillo,
         rows: current.estadillo.rows.map((row) =>
-          row.character === character ? { ...row, color } : row,
+          row.character === character ? { ...row, color: normalized } : row,
         ),
+      },
+    }));
+    setSaveState("dirty");
+  }, []);
+
+  const setCellColor = useCallback((character: string, take: string, color: string | null) => {
+    const key = markKey(character, take);
+    const normalized = color ? normalizeHexColor(color) : "";
+    setCellColors((current) => {
+      const next = { ...current };
+      if (normalized) next[key] = normalized;
+      else delete next[key];
+      return next;
+    });
+    setSnapshot((current) => ({
+      ...current,
+      graph: {
+        ...current.graph,
+        rows: current.graph.rows.map((row) => {
+          if (row.character !== character) return row;
+          const cellColors = { ...row.cellColors };
+          if (normalized) cellColors[take] = normalized;
+          else delete cellColors[take];
+          return { ...row, cellColors };
+        }),
       },
     }));
     setSaveState("dirty");
@@ -624,6 +673,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setCast([]);
     setTakeStates({});
     setMarks({});
+    setCellColors({});
     setAgenda([]);
     setActiveTakeKey("1");
     setTcOffsetFramesState(0);
@@ -651,6 +701,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setCast(demoCast);
     setTakeStates(demoTakeStates);
     setMarks({});
+    setCellColors({});
     setRevisionPolicy("latest");
     setAgenda(demoAgenda);
     setActiveTakeKey("1");
@@ -698,6 +749,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           cast,
           takeStates,
           marks,
+          cellColors,
           agenda,
           revisionPolicy,
           tcOffsetFrames,
@@ -707,7 +759,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         null,
         2,
       ),
-    [agenda, cast, fps, dropFrame, marks, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath],
+    [agenda, cast, fps, dropFrame, marks, cellColors, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath],
   );
 
   const importProject = useCallback(
@@ -727,7 +779,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (typeof data.dropFrame === "boolean") setDropFrame(data.dropFrame);
         if (typeof data.settings === "string") setSettingsContent(data.settings);
         setScriptTextState(sanitizeScriptText(data.script));
-        setCast(Array.isArray(data.cast) ? (data.cast as CastMember[]) : []);
+        setCast(
+          Array.isArray(data.cast)
+            ? (data.cast as CastMember[]).map((member, index) => ({
+                ...member,
+                color:
+                  normalizeHexColor(member.color) ||
+                  CONVOCATION_COLORS[index % CONVOCATION_COLORS.length]?.hex ||
+                  "#00b050",
+              }))
+            : [],
+        );
         setTakeStates(
           data.takeStates && typeof data.takeStates === "object"
             ? (data.takeStates as Record<string, TakeState>)
@@ -738,6 +800,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             ? (data.marks as Record<string, GraphMark | "NONE">)
             : {},
         );
+        setCellColors(loadCellColors(data.cellColors));
         setAgenda(Array.isArray(data.agenda) ? (data.agenda as Convocation[]) : []);
         setRevisionPolicy(
           data.revisionPolicy === "all" || data.revisionPolicy === "base" ? data.revisionPolicy : "latest",
@@ -780,6 +843,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       cast,
       takeStates,
       marks,
+      cellColors,
       agenda,
       revisionPolicy,
       team,
@@ -805,6 +869,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     dropFrame,
     fps,
     marks,
+    cellColors,
     projectSubtitle,
     projectTitle,
     revisionPolicy,
@@ -842,6 +907,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setCast(entry.cast);
       setTakeStates(entry.takeStates);
       setMarks(entry.marks);
+      setCellColors(loadCellColors(entry.cellColors));
       setAgenda(entry.agenda);
       setRevisionPolicy(entry.revisionPolicy);
       setTeam(entry.team);
@@ -873,6 +939,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           cast,
           takeStates,
           marks,
+          cellColors,
           agenda,
           revisionPolicy,
           tcOffsetFrames,
@@ -888,7 +955,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setSaveState("saved");
       notify("Proyecto guardado · snapshot local creado");
     }, 420);
-  }, [agenda, cast, createBackup, fps, dropFrame, marks, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath]);
+  }, [agenda, cast, createBackup, fps, dropFrame, marks, cellColors, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath]);
 
   const buildStoredProject = useCallback((): StoredProject => {
     const now = new Date().toISOString();
@@ -921,6 +988,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       })),
       takeStates,
       marks: storedMarks,
+      cellColors,
       agendaJson: JSON.stringify(agenda),
       dubcardJson: dubCard ? JSON.stringify(dubCard) : "",
       tcOffsetFrames,
@@ -936,6 +1004,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     dubCard,
     fps,
     marks,
+    cellColors,
     projectSubtitle,
     projectTitle,
     revisionPolicy,
@@ -963,10 +1032,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setScriptTextState(sanitizeScriptText(project.script || ""));
     setSettingsContent(project.settings || "");
     setCast(
-      (project.cast || []).map((member) => ({
+      (project.cast || []).map((member, index) => ({
         character: member.character,
         actor: member.actor || "",
-        color: member.color || "#3fae6a",
+        color:
+          normalizeHexColor(member.color) ||
+          CONVOCATION_COLORS[index % CONVOCATION_COLORS.length]?.hex ||
+          "#00b050",
         pending: member.pending || 0,
         takes: member.takes,
       })),
@@ -985,6 +1057,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
     }
     setMarks(loadedMarks);
+    setCellColors(loadCellColors(project.cellColors));
     try {
       const parsed = JSON.parse(project.agendaJson || "[]");
       setAgenda(Array.isArray(parsed) ? (parsed as Convocation[]) : []);
@@ -1031,6 +1104,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         pending: member.pending,
         takes: member.takes,
       })),
+      cellColors,
       format,
       actors: snapshot.dubCardActors.map((actor) => ({
         actor: actor.actor,
@@ -1052,7 +1126,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       })),
       ...extra,
     }),
-    [agenda, cast, dropFrame, fps, projectSubtitle, projectTitle, scriptText, settingsContent, snapshot.dubCardActors, team],
+    [agenda, cast, cellColors, dropFrame, fps, projectSubtitle, projectTitle, scriptText, settingsContent, snapshot.dubCardActors, team],
   );
 
   const createRevision = useCallback(
@@ -1125,6 +1199,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setTakeState,
     marks,
     applyMark,
+    cellColors,
+    setCellColor,
     agenda,
     setAgenda: (value: Convocation[]) => {
       setAgenda(value);
@@ -1227,6 +1303,17 @@ function slugifyId(title: string): string {
     .replace(/^-+|-+$/g, "")
     .toLowerCase();
   return cleaned || "proyecto";
+}
+
+function loadCellColors(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  const colors: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!key.includes("\u0000") || typeof raw !== "string") continue;
+    const normalized = normalizeHexColor(raw);
+    if (normalized) colors[key] = normalized;
+  }
+  return colors;
 }
 
 function loadBackups(): BackupEntry[] {

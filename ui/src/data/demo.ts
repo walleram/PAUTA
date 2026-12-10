@@ -37,13 +37,13 @@ export const demoSettings: SettingsSummary = {
 };
 
 export const demoCast: CastMember[] = [
-  { character: "NATALIE", actor: "Ana Lindo", color: "#3fae6a", pending: 0 },
-  { character: "SASHA", actor: "Jorge García", color: "#d9534f", pending: 1 },
-  { character: "JACK", actor: "Pedro González", color: "#3e7bd6", pending: 0 },
-  { character: "MARTA", actor: "Eva López", color: "#d9a521", pending: 1 },
-  { character: "NARRADOR", actor: "Augusto Grande", color: "#2fa8b8", pending: 0 },
-  { character: "POLICÍA", actor: "Carlos Fernández", color: "#b052c0", pending: 0 },
-  { character: "SUBTÍTULO", actor: "Silvia Pinos", color: "#d97a2b", pending: 2 },
+  { character: "NATALIE", actor: "Ana Lindo", color: "#00b050", pending: 0 },
+  { character: "SASHA", actor: "Jorge García", color: "#ffff00", pending: 1 },
+  { character: "JACK", actor: "Pedro González", color: "#0000ff", pending: 0 },
+  { character: "MARTA", actor: "Eva López", color: "#ff0000", pending: 1 },
+  { character: "NARRADOR", actor: "Augusto Grande", color: "#ff8000", pending: 0 },
+  { character: "POLICÍA", actor: "Carlos Fernández", color: "#7030a0", pending: 0 },
+  { character: "SUBTÍTULO", actor: "Silvia Pinos", color: "#00b0f0", pending: 2 },
 ];
 
 export const demoTakeStates: Record<string, TakeState> = {

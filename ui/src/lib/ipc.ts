@@ -223,6 +223,7 @@ export interface ExportRequest {
   date?: string;
   team: { director: string; assistant: string; translator: string; mixer: string };
   cast: CastInput[];
+  cellColors?: Record<string, string>;
   format:
     | "pdf"
     | "xlsx"
@@ -291,6 +292,7 @@ export interface StoredProject {
   cast: StoredCastMember[];
   takeStates: Record<string, string>;
   marks: Record<string, string>;
+  cellColors?: Record<string, string>;
   agendaJson: string;
   dubcardJson: string;
   tcOffsetFrames?: number;

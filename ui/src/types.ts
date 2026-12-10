@@ -79,6 +79,8 @@ export interface GraphRow {
   character: string;
   actor: string;
   color: string;
+  /** Overrides de color por celda (`take -> #RRGGBB`). */
+  cellColors: Record<string, string>;
   marks: Record<string, GraphMark>;
   total: number;
   appearances: number;
@@ -213,6 +215,7 @@ export interface AnalyzeRequest {
   team: ProjectTeam;
   cast: CastMember[];
   marks: Array<{ character: string; take: string; mark: GraphMark | "" }>;
+  cellColors: Array<{ character: string; take: string; color: string }>;
   takeStates: Record<string, TakeState>;
   revisionPolicy: "latest" | "all" | "base";
 }

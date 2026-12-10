@@ -1,5 +1,7 @@
 //! Exportador Excel multi-hoja (`.xlsx`) (SPEC §9.9.2).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use thiserror::Error;
 
 use crate::convocatorias::Convocatoria;
@@ -47,6 +49,7 @@ pub fn export_xlsx(
     settings: &LegacySettings,
     info: &XlsxProjectInfo,
     convocatorias: &[Convocatoria],
+    cell_colors: &BTreeMap<String, String>,
 ) -> Result<Vec<u8>, XlsxError> {
     let estadillo = Estadillo::from_script(script, cast, settings);
     let mut workbook = Workbook::new();
@@ -141,10 +144,22 @@ pub fn export_xlsx(
         &mut workbook,
         "Por color",
         "Color",
-        estadillo
-            .colors
-            .iter()
-            .map(|item| (item.color.clone().unwrap_or_default(), item.takes, item.characters.join(", "))),
+        if cell_colors.is_empty() {
+            estadillo
+                .colors
+                .iter()
+                .map(|item| {
+                    (
+                        item.color.clone().unwrap_or_default(),
+                        item.takes,
+                        item.characters.join(", "),
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            effective_color_rows(script, cast, cell_colors)
+        }
+        .into_iter(),
         &heading,
         &bold,
     )?;
@@ -264,6 +279,42 @@ pub fn export_xlsx(
     workbook.save_to_buffer().map_err(writer)
 }
 
+fn effective_color_rows(
+    script: &Script,
+    cast: &CastIndex,
+    cell_colors: &BTreeMap<String, String>,
+) -> Vec<(String, u32, String)> {
+    let mut grouped: BTreeMap<String, (u32, BTreeSet<String>)> = BTreeMap::new();
+    for take in &script.takes {
+        let key = take.key();
+        for character in &take.characters {
+            let override_key = format!("{character}\u{0}{key}");
+            let color = cell_colors
+                .get(&override_key)
+                .cloned()
+                .or_else(|| cast.color_for(character).map(str::to_owned));
+            let Some(color) = color else {
+                continue;
+            };
+            let entry = grouped.entry(color).or_default();
+            entry.0 += 1;
+            entry.1.insert(character.clone());
+        }
+    }
+    let mut rows: Vec<(String, u32, String)> = grouped
+        .into_iter()
+        .map(|(color, (takes, characters))| {
+            (
+                color,
+                takes,
+                characters.into_iter().collect::<Vec<_>>().join(", "),
+            )
+        })
+        .collect();
+    rows.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    rows
+}
+
 fn write_totals_sheet(
     workbook: &mut Workbook,
     name: &str,
@@ -334,8 +385,29 @@ mod tests {
     const SCRIPT: &str = "TAKE #1\r\n00:00:10\r\n*MARTA*\tHola.\r\n*JACK*\tAdiós.\r\nTAKE #2\r\n00:00:20\r\n*MARTA*\tOtra vez.\r\n";
 
     #[test]
-    fn builds_xlsx_with_expected_sheets() {
+    fn color_rows_keep_cell_color_overrides() {
         let script = parse_script(SCRIPT, &ParseOptions::default());
+        let cast = CastIndex::from_members([crate::production::CastMember {
+            character: "MARTA".into(),
+            actor: Some("Eva".into()),
+            takes: 2,
+            pending: 0,
+            color: Some("#00b050".into()),
+            is_subtitle: false,
+        }]);
+        let mut overrides = BTreeMap::new();
+        overrides.insert("MARTA\u{0}2".to_owned(), "#e6007e".to_owned());
+        let rows = effective_color_rows(&script, &cast, &overrides);
+        let magenta = rows
+            .iter()
+            .find(|(color, _, _)| color == "#e6007e")
+            .expect("magenta");
+        assert_eq!(magenta.1, 1);
+        assert_eq!(magenta.2, "MARTA");
+    }
+
+    #[test]
+    fn builds_xlsx_with_expected_sheets() {        let script = parse_script(SCRIPT, &ParseOptions::default());
         let cast = CastIndex::from_members([crate::production::CastMember {
             character: "MARTA".into(),
             actor: Some("Eva".into()),
@@ -370,6 +442,7 @@ mod tests {
                     takes_per_hour: 20,
                 }],
             }],
+            &BTreeMap::new(),
         )
         .expect("xlsx");
         assert_eq!(&bytes[..2], b"PK");

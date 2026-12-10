@@ -134,12 +134,12 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 function initialFollowCursor(): boolean {
   if (typeof localStorage === "undefined") return true;
-  return localStorage.getItem("pauta.followCursor") !== "false";
+  return localStorage.getItem("pauta.followCursor.v2") !== "false";
 }
 
 function initialAutoScroll(): boolean {
   if (typeof localStorage === "undefined") return true;
-  return localStorage.getItem("pauta.autoScroll") !== "false";
+  return localStorage.getItem("pauta.autoScroll.v2") !== "false";
 }
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -210,11 +210,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [loopIn, loopOut]);
 
   useEffect(() => {
-    localStorage.setItem("pauta.followCursor", String(followCursor));
+    localStorage.setItem("pauta.followCursor.v2", String(followCursor));
   }, [followCursor]);
 
   useEffect(() => {
-    localStorage.setItem("pauta.autoScroll", String(autoScroll));
+    localStorage.setItem("pauta.autoScroll.v2", String(autoScroll));
   }, [autoScroll]);
 
   useEffect(
@@ -433,6 +433,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       videoRef.current.currentTime = target;
     }
     setCurrentTime(target);
+    // Cualquier seek (timeline, take, macro) reactiva el autoscroll del guion.
+    window.dispatchEvent(new Event("pauta:video-seek"));
     return true;
   }, []);
 
@@ -501,12 +503,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const setFollowCursor = useCallback((value: boolean) => {
     setFollowCursorState(value);
-    localStorage.setItem("pauta.followCursor", String(value));
+    localStorage.setItem("pauta.followCursor.v2", String(value));
   }, []);
 
   const setAutoScroll = useCallback((value: boolean) => {
     setAutoScrollState(value);
-    localStorage.setItem("pauta.autoScroll", String(value));
+    localStorage.setItem("pauta.autoScroll.v2", String(value));
   }, []);
 
   const videoFrame = useMemo(

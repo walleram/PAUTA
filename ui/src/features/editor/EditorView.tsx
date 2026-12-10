@@ -102,7 +102,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     createRevision,
     deleteRevision,
   } = useStudio();
-  const { followCursor, autoScroll, setAutoScroll, currentFrame, currentTimecode, seekToTc } =
+  const { followCursor, autoScroll, setAutoScroll, currentFrame, currentTimecode, playing, seekToTc } =
     usePlayer();
   const [mode, setMode] = useState<EditorMode>("pautado");
   const [takeMode, setTakeMode] = useState<TakeMode>("SOLO TC");
@@ -123,14 +123,14 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   const [findNeedle, setFindNeedle] = useState("");
   const [replaceNeedle, setReplaceNeedle] = useState("");
   const [matchCase, setMatchCase] = useState(false);
-  const [editTick, setEditTick] = useState(0);
+  const [scrollNonce, setScrollNonce] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scriptPreRef = useRef<HTMLPreElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
   const lastEditRef = useRef(0);
-  const editTimerRef = useRef<number | undefined>(undefined);
+  const editResumeTimerRef = useRef<number | undefined>(undefined);
   const lastAutoScrollKeyRef = useRef("");
   const activeTakeKeyRef = useRef(activeTakeKey);
   const suppressFollowUntilRef = useRef(0);
@@ -163,78 +163,105 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     [activeTake],
   );
 
-  const highlightedScript = useMemo(
-    () =>
-      scriptText.split("\n").map((line, index) => {
-        const key = `${index}-${line.slice(0, 12)}`;
-        const paper = classic;
-        const active = activeLineSet.has(index);
-        const lineClass = cx(
-          "block",
-          active && (paper ? "mr2-paper-active" : "bg-brass/10"),
-          active && !paper && "shadow-[inset_2px_0_0_var(--pt-accent)]",
+  const lineTakeKey = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const take of snapshot.takes) {
+      for (const line of take.lines) map.set(line.index, take.key);
+    }
+    return map;
+  }, [snapshot.takes]);
+
+  const highlightedScript = useMemo(() => {
+    const blocks: ReactNode[] = [];
+    let blockTake: string | undefined;
+    let blockStart = 0;
+    let blockLines: ReactNode[] = [];
+    const flush = () => {
+      if (blockLines.length === 0) return;
+      blocks.push(
+        <div key={`${blockTake ?? "previo"}-${blockStart}`} data-take-id={blockTake}>
+          {blockLines}
+        </div>,
+      );
+      blockLines = [];
+    };
+
+    scriptText.split("\n").forEach((line, index) => {
+      const takeId = lineTakeKey.get(index);
+      if (takeId !== blockTake) {
+        flush();
+        blockTake = takeId;
+        blockStart = index;
+      }
+      const key = `${index}-${line.slice(0, 12)}`;
+      const paper = classic;
+      const active = activeLineSet.has(index);
+      const lineClass = cx(
+        "block",
+        active && (paper ? "mr2-paper-active" : "bg-brass/10"),
+        active && !paper && "shadow-[inset_2px_0_0_var(--pt-accent)]",
+      );
+      let body: ReactNode;
+      if (/^\s*TAKE\s*#?\s*\d+/i.test(line)) {
+        body = (
+          <span className={paper ? "mr2-paper-take" : "font-semibold text-brass"}>{line || " "}</span>
         );
-        let body: ReactNode;
-        if (/^\s*TAKE\s*#?\s*\d+/i.test(line)) {
+      } else if (/^\s*\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?/.test(line)) {
+        body = <span className={paper ? "mr2-paper-tc" : "text-info"}>{line}</span>;
+      } else if (/^\s*--?\s*\[CA-SE\]/i.test(line)) {
+        body = (
+          <span className={paper ? "mr2-paper-revision" : "font-semibold text-revision"}>{line}</span>
+        );
+      } else if (/^\s*ROLLO\s*#?\s*\d+/i.test(line)) {
+        body = (
+          <span
+            className={cx(
+              "font-bold uppercase tracking-wide",
+              paper ? "mr2-paper-roll" : "text-brass",
+            )}
+          >
+            {line}
+          </span>
+        );
+      } else {
+        const character = /^(\s*)(\*[^*]+\*)(.*)$/.exec(line);
+        if (character) {
+          const token = character[2] ?? "";
+          const name = token.replace(/\*/g, "");
+          const color = characterColors.get(name);
           body = (
-            <span className={paper ? "mr2-paper-take" : "font-semibold text-brass"}>{line || " "}</span>
-          );
-        } else if (/^\s*\d{2}:\d{2}:\d{2}(?:[:;]\d{2})?/.test(line)) {
-          body = <span className={paper ? "mr2-paper-tc" : "text-info"}>{line}</span>;
-        } else if (/^\s*--?\s*\[CA-SE\]/i.test(line)) {
-          body = (
-            <span className={paper ? "mr2-paper-revision" : "font-semibold text-revision"}>{line}</span>
-          );
-        } else if (/^\s*ROLLO\s*#?\s*\d+/i.test(line)) {
-          body = (
-            <span
-              className={cx(
-                "font-bold uppercase tracking-wide",
-                paper ? "mr2-paper-roll" : "text-brass",
-              )}
-            >
-              {line}
-            </span>
+            <>
+              <span>{character[1]}</span>
+              <span
+                className={paper ? "mr2-paper-character" : cx("font-semibold", !color && "text-brass")}
+                style={color ? { color } : undefined}
+              >
+                {token}
+              </span>
+              <span className={paper ? "mr2-paper-line" : "text-ink"}>
+                {paper ? renderPaperText(character[3] ?? "") : character[3]}
+              </span>
+            </>
           );
         } else {
-          const character = /^(\s*)(\*[^*]+\*)(.*)$/.exec(line);
-          if (character) {
-            const token = character[2] ?? "";
-            const name = token.replace(/\*/g, "");
-            const color = characterColors.get(name);
-            body = (
-              <>
-                <span>{character[1]}</span>
-                <span
-                  className={paper ? "mr2-paper-character" : cx("font-semibold", !color && "text-brass")}
-                  style={color ? { color } : undefined}
-                >
-                  {token}
-                </span>
-                <span className={paper ? "mr2-paper-line" : "text-ink"}>
-                  {paper ? renderPaperText(character[3] ?? "") : character[3]}
-                </span>
-              </>
-            );
-          } else {
-            body = (
-              <span className={line.trim() ? (paper ? "mr2-paper-line" : "text-ink-2") : "text-transparent"}>
-                {paper ? renderPaperText(line) : line || " "}
-              </span>
-            );
-          }
+          body = (
+            <span className={line.trim() ? (paper ? "mr2-paper-line" : "text-ink-2") : "text-transparent"}>
+              {paper ? renderPaperText(line) : line || " "}
+            </span>
+          );
         }
-        return (
-          <div key={key} className={lineClass} data-script-line={index}>
-            {body}
-          </div>
-        );
-      }),
-    [scriptText, characterColors, classic, activeLineSet],
-  );
+      }
+      blockLines.push(
+        <div key={key} className={lineClass} data-script-line={index}>
+          {body}
+        </div>,
+      );
+    });
+    flush();
+    return blocks;
+  }, [scriptText, characterColors, classic, activeLineSet, lineTakeKey]);
 
   const handleSelectTake = (key: string) => {
-    suppressFollowUntilRef.current = Date.now() + 1800;
     activeTakeKeyRef.current = key;
     selectTake(key);
     const take = snapshot.takes.find((item) => item.key === key);
@@ -243,16 +270,43 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
 
   const markEditing = useCallback(() => {
     lastEditRef.current = Date.now();
-    if (editTimerRef.current !== undefined) window.clearTimeout(editTimerRef.current);
-    editTimerRef.current = window.setTimeout(() => setEditTick((value) => value + 1), 1800);
+    if (editResumeTimerRef.current !== undefined) {
+      window.clearTimeout(editResumeTimerRef.current);
+    }
+    editResumeTimerRef.current = window.setTimeout(() => {
+      lastEditRef.current = 0;
+      setScrollNonce((value) => value + 1);
+    }, 1200);
   }, []);
 
   useEffect(
     () => () => {
-      if (editTimerRef.current !== undefined) window.clearTimeout(editTimerRef.current);
+      if (editResumeTimerRef.current !== undefined) {
+        window.clearTimeout(editResumeTimerRef.current);
+      }
     },
     [],
   );
+
+  const activateAutoScroll = useCallback(() => {
+    lastEditRef.current = 0;
+    suppressFollowUntilRef.current = 0;
+    lastAutoScrollKeyRef.current = "";
+    setScrollNonce((value) => value + 1);
+  }, []);
+
+  useEffect(() => {
+    if (playing) activateAutoScroll();
+  }, [activateAutoScroll, playing]);
+
+  useEffect(() => {
+    if (autoScroll) activateAutoScroll();
+  }, [activateAutoScroll, autoScroll]);
+
+  useEffect(() => {
+    window.addEventListener("pauta:video-seek", activateAutoScroll);
+    return () => window.removeEventListener("pauta:video-seek", activateAutoScroll);
+  }, [activateAutoScroll]);
 
   const lineFromCursor = (textarea: HTMLTextAreaElement) =>
     scriptText.slice(0, textarea.selectionStart).split("\n").length - 1;
@@ -264,7 +318,6 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     setCursorLine(line);
     const take = snapshot.takes.find((item) => item.lines.some((entry) => entry.index === line));
     if (take && take.key !== activeTakeKey) {
-      suppressFollowUntilRef.current = Date.now() + 1800;
       activeTakeKeyRef.current = take.key;
       selectTake(take.key);
     }
@@ -283,7 +336,6 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
     const take = snapshot.takes.find((item) => item.lines.some((entry) => entry.index === line));
     if (!take || !isValidTimecode(take.tc)) return;
     if (take.key !== activeTakeKey) {
-      suppressFollowUntilRef.current = Date.now() + 1800;
       activeTakeKeyRef.current = take.key;
       selectTake(take.key);
     }
@@ -291,7 +343,6 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   };
 
   const handleScriptClick = () => {
-    markEditing();
     syncCursor();
     seekFromCursor();
   };
@@ -334,13 +385,20 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   const takeFrames = useMemo(() => {
     const options = { fps: fpsValue(snapshot.fps), dropFrame: snapshot.dropFrame };
     return snapshot.takes
-      .filter((take) => isValidTimecode(take.tc))
+      .filter(
+        (take) =>
+          take.state !== "pending" &&
+          take.state !== "missing-tc" &&
+          isValidTimecode(take.tc),
+      )
       .map((take) => ({ take, startFrame: timecodeToFrames(take.tc, options) }));
   }, [snapshot.takes, snapshot.fps, snapshot.dropFrame]);
 
   useEffect(() => {
     if (!autoScroll || takeFrames.length === 0) return;
     if (Date.now() < suppressFollowUntilRef.current) return;
+    // `currentFrame` de PlayerContext ya es displayFrames:
+    // frames del archivo + tcOffsetFrames (Start TC o calibración manual).
     const active = takeFrames.reduce<(typeof takeFrames)[number] | null>((best, item) => {
       if (item.startFrame > currentFrame) return best;
       if (!best || item.startFrame > best.startFrame) return item;
@@ -353,32 +411,46 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
   }, [autoScroll, currentFrame, takeFrames, selectTake]);
 
   /**
-   * Auto-scroll del guion. Usa la posición real de la línea renderizada (así
-   * respeta el ajuste de línea de la vista clásica) y se pausa mientras el
-   * operador escribe para no arrebatarle el cursor.
+   * Auto-scroll del guion. Se dispara solo cuando cambia el take activo (o
+   * cuando Play/timeline reactiva la sincronización), nunca en cada tick de
+   * VLC. El destino se calcula relativo al textarea scrollable, así funciona
+   * igual en Vista Clásica y Estudio.
    */
   useEffect(() => {
     if (!autoScroll || !activeTake) return;
     if (activeTake.key === lastAutoScrollKeyRef.current) return;
-    if (Date.now() - lastEditRef.current < 1800) return;
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    const firstLine = activeTake.lines[0]?.index ?? 0;
-    const node = scriptPreRef.current?.querySelector<HTMLElement>(
-      `[data-script-line="${firstLine}"]`,
+    if (Date.now() - lastEditRef.current < 1200) return;
+    const container = textareaRef.current;
+    const pre = scriptPreRef.current;
+    if (!container || !pre) return;
+
+    const block = Array.from(pre.querySelectorAll<HTMLElement>("[data-take-id]")).find(
+      (node) => node.dataset.takeId === activeTake.key,
     );
     let top: number;
-    if (node) {
-      top = Math.max(0, node.offsetTop - textarea.clientHeight / 3);
+    if (block) {
+      top =
+        block.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop;
     } else {
-      const style = window.getComputedStyle(textarea);
-      const lineHeight = Number.parseFloat(style.lineHeight) || 22;
-      const paddingTop = Number.parseFloat(style.paddingTop) || 10;
-      top = Math.max(0, paddingTop + firstLine * lineHeight - 32);
+      const firstLine = activeTake.lines[0]?.index ?? 0;
+      const node = pre.querySelector<HTMLElement>(`[data-script-line="${firstLine}"]`);
+      if (node) {
+        top =
+          node.getBoundingClientRect().top -
+          container.getBoundingClientRect().top +
+          container.scrollTop;
+      } else {
+        const style = window.getComputedStyle(container);
+        const lineHeight = Number.parseFloat(style.lineHeight) || 22;
+        const paddingTop = Number.parseFloat(style.paddingTop) || 10;
+        top = paddingTop + firstLine * lineHeight;
+      }
     }
-    textarea.scrollTo({ top, behavior: "smooth" });
+    container.scrollTo({ top: Math.max(0, top - 40), behavior: "smooth" });
     lastAutoScrollKeyRef.current = activeTake.key;
-  }, [activeTake, activeTake?.key, autoScroll, editTick]);
+  }, [activeTake?.key, autoScroll, scrollNonce, classic]);
 
   const findMatches = useMemo(() => {
     if (!findNeedle) return 0;
@@ -1164,9 +1236,9 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                     onClick={handleScriptClick}
                     onKeyUp={syncCursor}
                     onKeyDown={(event) => {
-                      markEditing();
                       if (event.key === "Tab") {
                         event.preventDefault();
+                        markEditing();
                         const start = event.currentTarget.selectionStart;
                         const end = event.currentTarget.selectionEnd;
                         const next = `${scriptText.slice(0, start)}\t${scriptText.slice(end)}`;
@@ -1267,7 +1339,7 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
           style={classic ? { width: `${classicSplit}%` } : { width: studioVideoWidth }}
         >
           <VideoPanel
-            onSelectTake={selectTake}
+            onSelectTake={handleSelectTake}
             variant={classic ? "classic" : "studio"}
             className="h-full"
             onWaveformVisibilityChange={handleWaveformVisibility}

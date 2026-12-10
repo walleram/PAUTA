@@ -102,6 +102,9 @@ pub struct StoredProject {
     /// Marcas del gráfico (`personaje\u{0}take -> marca`).
     #[serde(default)]
     pub marks: BTreeMap<String, String>,
+    /// Colores por celda del gráfico (`personaje\u{0}take -> #RRGGBB`).
+    #[serde(default)]
+    pub cell_colors: BTreeMap<String, String>,
     /// Agenda serializada tal como la usa la UI.
     #[serde(default)]
     pub agenda_json: String,
@@ -137,6 +140,8 @@ struct ProjectExtra {
     tc_offset_source: String,
     #[serde(default)]
     video_path: String,
+    #[serde(default)]
+    cell_colors: BTreeMap<String, String>,
 }
 
 fn default_id() -> String {
@@ -167,6 +172,7 @@ pub fn save_project(path: &Path, project: &StoredProject) -> Result<(), StoreErr
         tc_offset_frames: project.tc_offset_frames,
         tc_offset_source: project.tc_offset_source.clone(),
         video_path: project.video_path.clone(),
+        cell_colors: project.cell_colors.clone(),
     };
     let extra_json = serde_json::to_string(&extra)?;
     transaction.execute(
@@ -310,6 +316,7 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
         tc_offset_frames: extra.tc_offset_frames,
         tc_offset_source: extra.tc_offset_source,
         video_path: extra.video_path,
+        cell_colors: extra.cell_colors,
         created_at: row.get(15)?,
         updated_at: row.get(16)?,
         cast: Vec::new(),
@@ -494,6 +501,10 @@ mod tests {
             }],
             take_states: BTreeMap::from([("1".to_owned(), "recorded".to_owned())]),
             marks: BTreeMap::from([("MARTA\u{0}1".to_owned(), "X".to_owned())]),
+            cell_colors: BTreeMap::from([(
+                "MARTA\u{0}1".to_owned(),
+                "#ff6b6b".to_owned(),
+            )]),
             agenda_json: "[{\"id\":\"conv-1\"}]".into(),
             dubcard_json: "{\"title\":\"DEMO\"}".into(),
             tc_offset_frames: 82650,
@@ -521,6 +532,10 @@ mod tests {
         assert_eq!(loaded.cast[0].actor, "Eva");
         assert_eq!(loaded.take_states.get("1"), Some(&"recorded".to_owned()));
         assert_eq!(loaded.marks.get("MARTA\u{0}1"), Some(&"X".to_owned()));
+        assert_eq!(
+            loaded.cell_colors.get("MARTA\u{0}1"),
+            Some(&"#ff6b6b".to_owned())
+        );
         assert_eq!(loaded.agenda_json, original.agenda_json);
         assert_eq!(loaded.tc_offset_frames, 82650);
         assert_eq!(loaded.tc_offset_source, "manual");

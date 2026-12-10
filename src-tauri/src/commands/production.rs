@@ -13,8 +13,39 @@ use pauta_core::{
 };
 use serde::{Deserialize, Serialize};
 
-const CHARACTER_PALETTE: [&str; 8] = [
-    "#3fae6a", "#d9534f", "#3e7bd6", "#d9a521", "#2fa8b8", "#b052c0", "#d97a2b", "#6c5ce7",
+const CHARACTER_PALETTE: [&str; 32] = [
+    "#00b050",
+    "#ffff00",
+    "#0000ff",
+    "#ff0000",
+    "#ff8000",
+    "#7030a0",
+    "#00b0f0",
+    "#ff99cc",
+    "#99cc00",
+    "#00cccc",
+    "#ff6b6b",
+    "#4b0082",
+    "#ffbf00",
+    "#e6007e",
+    "#808000",
+    "#64748b",
+    "#9be15d",
+    "#006b3c",
+    "#60a5fa",
+    "#1e3a8a",
+    "#b91c1c",
+    "#7f1d1d",
+    "#c2410c",
+    "#fdba74",
+    "#8b5cf6",
+    "#c4b5fd",
+    "#67e8f9",
+    "#0f766e",
+    "#db2777",
+    "#d6c7a1",
+    "#7c4a2d",
+    "#94a3b8",
 ];
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -47,6 +78,14 @@ pub struct MarkInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CellColorInput {
+    pub character: String,
+    pub take: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AnalyzeRequest {
     pub script: String,
     pub settings: Option<String>,
@@ -60,6 +99,8 @@ pub struct AnalyzeRequest {
     pub cast: Vec<CastInput>,
     #[serde(default)]
     pub marks: Vec<MarkInput>,
+    #[serde(default)]
+    pub cell_colors: Vec<CellColorInput>,
     #[serde(default)]
     pub take_states: BTreeMap<String, String>,
     pub revision_policy: Option<String>,
@@ -108,6 +149,7 @@ pub struct GraphRowDto {
     pub character: String,
     pub actor: String,
     pub color: String,
+    pub cell_colors: BTreeMap<String, String>,
     pub marks: BTreeMap<String, String>,
     pub total: usize,
     pub appearances: usize,
@@ -405,6 +447,21 @@ fn palette_color(index: usize) -> String {
         .to_owned()
 }
 
+fn normalized_hex_color(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let candidate = if trimmed.len() == 7 && trimmed.starts_with('#') {
+        trimmed
+    } else if trimmed.len() == 6 {
+        return normalized_hex_color(&format!("#{trimmed}"));
+    } else {
+        return None;
+    };
+    candidate[1..]
+        .chars()
+        .all(|character| character.is_ascii_hexdigit())
+        .then(|| candidate.to_ascii_lowercase())
+}
+
 pub(crate) fn build_cast(script: &Script, input: &[CastInput]) -> CastIndex {
     let by_character: BTreeMap<&str, &CastInput> = input
         .iter()
@@ -541,7 +598,12 @@ fn take_dto(script: &Script, index: usize, take_states: &BTreeMap<String, String
     })
 }
 
-fn graph_dto(script: &Script, cast: &CastIndex, marks: &[MarkInput]) -> GraphDto {
+fn graph_dto(
+    script: &Script,
+    cast: &CastIndex,
+    marks: &[MarkInput],
+    cell_colors: &[CellColorInput],
+) -> GraphDto {
     let mut matrix = GraphMatrix::from_script_with_cast(script, cast);
     for mark in marks {
         let value = if mark.mark.trim().is_empty() {
@@ -590,6 +652,17 @@ fn graph_dto(script: &Script, cast: &CastIndex, marks: &[MarkInput]) -> GraphDto
                         .color
                         .clone()
                         .unwrap_or_else(|| palette_color(0)),
+                    cell_colors: cell_colors
+                        .iter()
+                        .filter(|cell| {
+                            cell.character == row.character
+                                && matrix.take_keys.iter().any(|key| key == &cell.take)
+                        })
+                        .filter_map(|cell| {
+                            normalized_hex_color(&cell.color)
+                                .map(|color| (cell.take.clone(), color))
+                        })
+                        .collect(),
                     marks: mark_map,
                     total: row.total_for_actor(),
                     appearances: row.total_appearances(),
@@ -771,7 +844,7 @@ pub fn project_analyze(request: AnalyzeRequest) -> Result<ProjectSnapshotDto, St
     let stats = ScriptStats::from_script(&script);
     let effective_stats = ScriptStats::from_script(&effective);
     let counters = counters_dto(&script, &stats, policy);
-    let graph = graph_dto(&effective, &cast, &request.marks);
+    let graph = graph_dto(&effective, &cast, &request.marks, &request.cell_colors);
     let estadillo = Estadillo::from_script(&effective, &cast, &settings);
     let mut character_map = effective_stats.characters.clone();
     for member in cast.values() {
@@ -1044,6 +1117,7 @@ mod tests {
                 take: "2".to_owned(),
                 mark: "ST".to_owned(),
             }],
+            cell_colors: Vec::new(),
             take_states: BTreeMap::new(),
             revision_policy: None,
         }
@@ -1060,6 +1134,24 @@ mod tests {
         assert_eq!(snapshot.estadillo.rows.len(), 2);
         assert_eq!(snapshot.dub_card_actors.len(), 2);
         assert!(snapshot.can_round_trip);
+    }
+
+    #[test]
+    fn graph_preserves_cell_colors() {
+        let mut input = request();
+        input.cell_colors = vec![CellColorInput {
+            character: "MARTA".to_owned(),
+            take: "2".to_owned(),
+            color: "#E6007E".to_owned(),
+        }];
+        let snapshot = project_analyze(input).expect("análisis");
+        let row = snapshot
+            .graph
+            .rows
+            .iter()
+            .find(|row| row.character == "MARTA")
+            .expect("MARTA");
+        assert_eq!(row.cell_colors.get("2").map(String::as_str), Some("#e6007e"));
     }
 
     #[test]
@@ -1136,6 +1228,7 @@ mod tests {
             team: TeamInput::default(),
             cast: Vec::new(),
             marks: Vec::new(),
+            cell_colors: Vec::new(),
             take_states: BTreeMap::new(),
             revision_policy: Some("latest".into()),
         };

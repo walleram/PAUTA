@@ -1,4 +1,5 @@
 import { demoSettings } from "../data/demo";
+import { DEFAULT_CHARACTER_COLORS } from "./colors";
 import type {
   ActorTotal,
   AnalyzeRequest,
@@ -21,16 +22,7 @@ import type {
   TimeEstimate,
 } from "../types";
 
-const PALETTE = [
-  "#3fae6a",
-  "#d9534f",
-  "#3e7bd6",
-  "#d9a521",
-  "#2fa8b8",
-  "#b052c0",
-  "#d97a2b",
-  "#6c5ce7",
-];
+const PALETTE = DEFAULT_CHARACTER_COLORS;
 
 interface DraftTake {
   key: string;
@@ -205,7 +197,7 @@ export function analyzeLocally(request: AnalyzeRequest): ProjectSnapshot {
     words: dialogueWords + actionWords,
   };
 
-  const graph = buildGraph(takeSummaries, charactersInOrder, castMap, request.marks);
+  const graph = buildGraph(takeSummaries, charactersInOrder, castMap, request.marks, request.cellColors);
   const estadillo = buildEstadillo(takeSummaries, charactersInOrder, castMap, stats, demoSettings);
   const characters: CharacterTake[] = charactersInOrder.map((character) => {
     const entry = stats.get(character) ?? { takes: 0, lines: 0, words: 0 };
@@ -256,6 +248,7 @@ function buildGraph(
   characters: string[],
   cast: Map<string, CastMember>,
   marks: AnalyzeRequest["marks"],
+  cellColors: AnalyzeRequest["cellColors"],
 ): GraphData {
   const takeKeys = takes.map((take) => take.key);
   const rows: GraphRow[] = characters.map((character) => {
@@ -267,6 +260,7 @@ function buildGraph(
       character,
       actor: cast.get(character)?.actor ?? "",
       color: cast.get(character)?.color ?? PALETTE[0] ?? "#71808f",
+      cellColors: {},
       marks: rowMarks,
       total: Object.values(rowMarks).filter(markCounts).length,
       appearances: Object.keys(rowMarks).length,
@@ -283,6 +277,12 @@ function buildGraph(
     }
     row.total = Object.values(row.marks).filter(markCounts).length;
     row.appearances = Object.keys(row.marks).length;
+  }
+
+  for (const cell of cellColors) {
+    const row = rows.find((item) => item.character === cell.character);
+    if (!row || !takeKeys.includes(cell.take) || !cell.color) continue;
+    row.cellColors[cell.take] = cell.color;
   }
 
   const takeTotals = takeKeys.map(
@@ -448,6 +448,7 @@ export const initialSnapshot = analyzeLocally({
   team: { director: "", assistant: "", translator: "", mixer: "" },
   cast: [],
   marks: [],
+  cellColors: [],
   takeStates: {},
   revisionPolicy: "latest",
 });

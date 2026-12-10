@@ -267,6 +267,9 @@ pub struct ExportRequest {
     pub team: ExportTeam,
     #[serde(default)]
     pub cast: Vec<CastInput>,
+    /// Colores por celda del gráfico (`personaje\0take -> #RRGGBB`).
+    #[serde(default)]
+    pub cell_colors: std::collections::BTreeMap<String, String>,
     /// `pdf`, `xlsx`, `csv`, `srt`, `rtf`, `xlm`, `dubcard-bmp`.
     pub format: String,
     /// Variante de CSV/XLM/PDF.
@@ -434,6 +437,7 @@ fn build_export(request: &ExportRequest, prepared: &Prepared) -> Result<Vec<u8>,
                 &prepared.settings,
                 &info,
                 &convocatorias,
+                &request.cell_colors,
             )
             .map_err(|error| error.to_string())
         }

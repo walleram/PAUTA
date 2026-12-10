@@ -2,8 +2,10 @@ import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icons";
 import { useStudio } from "../../state/StudioContext";
 import { downloadText, slug, toCsv } from "../../lib/download";
+import { colorMeta } from "../../lib/colors";
 import { formatNumber } from "../../lib/format";
 import { ClassicGraphView } from "./ClassicGraphView";
+import { ColorPaletteBar } from "./ColorPaletteBar";
 import type { GraphMark, LayoutMode } from "../../types";
 
 export function GraphView({ layout = "estudio" }: { layout?: LayoutMode }) {
@@ -20,19 +22,13 @@ const marks: Array<{ value: GraphMark; label: string; tone: string }> = [
   { value: "O", label: "Otra marca", tone: "text-success" },
 ];
 
-const markClass: Record<GraphMark, string> = {
-  X: "bg-take/15 text-take",
-  ST: "bg-info/15 text-info",
-  VO: "bg-warning/15 text-warning",
-  R: "bg-revision/15 text-revision",
-  S: "bg-ink/10 text-ink-2",
-  O: "bg-success/15 text-success",
-};
-
 function GraphViewStudio() {
-  const { snapshot, applyMark, setCastMember, notify, refresh } = useStudio();
+  const { snapshot, applyMark, setCastMember, setCharacterColor, setCellColor, notify, refresh } =
+    useStudio();
   const [query, setQuery] = useState("");
   const [selectedMark, setSelectedMark] = useState<GraphMark>("X");
+  const [selectedColorHex, setSelectedColorHex] = useState("");
+  const [paintMode, setPaintMode] = useState<"mark" | "color">("mark");
   const [onlyWithTakes, setOnlyWithTakes] = useState(false);
   const [withoutActor, setWithoutActor] = useState(false);
   const [withRevision, setWithRevision] = useState(false);
@@ -70,16 +66,38 @@ function GraphViewStudio() {
     [rows, visibleTakeKeys],
   );
 
+  const colorCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      for (const key of visibleTakeKeys) {
+        if (row.marks[key] === undefined) continue;
+        const color = (row.cellColors[key] ?? row.color).toLowerCase();
+        counts[color] = (counts[color] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [rows, visibleTakeKeys]);
+
+  const applyRowColor = (character: string) => {
+    if (!selectedColorHex) {
+      notify("Selecciona un color en la paleta para pintar la fila");
+      return;
+    }
+    setCharacterColor(character, selectedColorHex);
+    notify(`${character} coloreado con ${colorMeta(selectedColorHex)?.name ?? selectedColorHex}`);
+  };
+
   const exportCsv = () => {
-    const header = ["Personaje", "Actor", "Total", "Apariciones", ...visibleTakeKeys];
+    const header = ["Personaje", "Actor", "Color", "Total", "Apariciones", ...visibleTakeKeys];
     const body = rows.map((row) => [
       row.character,
       row.actor || "Sin asignar",
+      row.color,
       row.total,
       row.appearances,
       ...visibleTakeKeys.map((key) => row.marks[key] ?? ""),
     ]);
-    const footer = ["TOTALES", "", "", "", ...takeTotals];
+    const footer = ["TOTALES", "", "", "", "", ...takeTotals];
     downloadText(
       `${slug(snapshot.title)} GRAFICO.csv`,
       toCsv([header, ...body, footer]),
@@ -137,6 +155,16 @@ function GraphViewStudio() {
           </button>
         </div>
       </div>
+
+      <ColorPaletteBar
+        selectedHex={selectedColorHex}
+        onSelect={setSelectedColorHex}
+        counts={colorCounts}
+        paintMode={paintMode}
+        onPaintMode={setPaintMode}
+        variant="studio"
+        hint="Clic en ● de la fila aplica el color · modo Celdas pinta un take concreto · clic derecho en Celdas borra el color."
+      />
 
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1/70 px-3 py-1.5 text-[10px] text-ink-3">
         {[
@@ -207,7 +235,18 @@ function GraphViewStudio() {
                   <tr key={row.character} className="group border-b border-line/70 last:border-0 hover:bg-surface-2">
                     <th className="sticky left-0 z-10 border-r border-line bg-surface-1 px-3 py-1.5 text-left group-hover:bg-surface-2">
                       <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: row.color }} />
+                        <button
+                          type="button"
+                          onClick={() => applyRowColor(row.character)}
+                          title={
+                            selectedColorHex
+                              ? `Aplicar ${colorMeta(selectedColorHex)?.name ?? selectedColorHex} a toda la fila`
+                              : "Selecciona un color en la paleta para pintar la fila"
+                          }
+                          aria-label={`Color de ${row.character}`}
+                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/30 transition-transform hover:scale-110"
+                          style={{ background: row.color }}
+                        />
                         <span className="font-medium text-ink">{row.character}</span>
                         <span className="text-[9px] font-normal text-ink-3">{row.actor || "sin actor"}</span>
                       </div>
@@ -216,29 +255,51 @@ function GraphViewStudio() {
                     <td className="px-2 py-1.5 text-center font-mono text-ink-3">{row.appearances}</td>
                     {visibleTakeKeys.map((key) => {
                       const mark = row.marks[key];
+                      const cellColor = row.cellColors?.[key] ?? "";
+                      const effectiveColor = cellColor || row.color;
+                      const meta = colorMeta(effectiveColor);
+                      const painted = Boolean(mark || cellColor);
                       return (
                         <td key={key} className="border-l border-line/60 p-0 text-center">
                           <button
                             type="button"
-                            aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"}`}
-                            onClick={() => applyMark(row.character, key, selectedMark)}
+                            aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"}${
+                              cellColor ? ` · color ${meta?.name ?? cellColor}` : ""
+                            }`}
+                            onClick={() => {
+                              if (paintMode === "color") {
+                                setCellColor(row.character, key, selectedColorHex || null);
+                              } else {
+                                applyMark(row.character, key, selectedMark);
+                              }
+                            }}
                             onContextMenu={(event) => {
                               event.preventDefault();
-                              applyMark(row.character, key, null);
+                              if (paintMode === "color") {
+                                setCellColor(row.character, key, null);
+                              } else {
+                                applyMark(row.character, key, null);
+                              }
                             }}
                             className={[
                               "flex h-7 w-full items-center justify-center font-mono transition-colors",
-                              mark ? "hover:bg-surface-3" : "text-ink-3/25 hover:bg-surface-3",
+                              painted ? "hover:brightness-110" : "text-ink-3/25 hover:bg-surface-3",
                             ].join(" ")}
-                            title={`${row.character} × ${key} · ${mark ?? "sin marca"} (clic: ${selectedMark}, clic derecho: limpiar)`}
+                            style={
+                              painted
+                                ? { background: effectiveColor, color: meta?.textHex ?? "#FFFFFF" }
+                                : undefined
+                            }
+                            title={`${row.character} × ${key} · ${mark ?? "sin marca"}${
+                              cellColor ? ` · ${meta?.name ?? cellColor}` : ""
+                            } · ${
+                              paintMode === "color"
+                                ? "clic aplica color, clic derecho lo borra"
+                                : `clic aplica ${selectedMark}, clic derecho limpia`
+                            }`}
                           >
-                            <span
-                              className={[
-                                "inline-flex h-5 min-w-5 items-center justify-center rounded px-1",
-                                mark ? markClass[mark] : "",
-                              ].join(" ")}
-                            >
-                              {mark ?? "·"}
+                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1">
+                              {mark ?? (cellColor ? "" : "·")}
                             </span>
                           </button>
                         </td>
@@ -272,9 +333,29 @@ function GraphViewStudio() {
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-ink-3">
-            <span className="text-ink-2">Marca seleccionada:</span>
-            <span className="rounded bg-surface-3 px-1.5 py-0.5 font-mono text-brass">{selectedMark}</span>
-            <span>Clic aplica la marca · clic derecho limpia la celda.</span>
+            <span className="text-ink-2">
+              {paintMode === "color" ? "Color seleccionado:" : "Marca seleccionada:"}
+            </span>
+            <span
+              className="rounded px-1.5 py-0.5 font-mono"
+              style={
+                paintMode === "color" && selectedColorHex
+                  ? {
+                      background: selectedColorHex,
+                      color: colorMeta(selectedColorHex)?.textHex ?? "#fff",
+                    }
+                  : undefined
+              }
+            >
+              {paintMode === "color"
+                ? colorMeta(selectedColorHex)?.name ?? "Sin color"
+                : selectedMark}
+            </span>
+            <span>
+              {paintMode === "color"
+                ? "Clic pinta la celda · clic derecho borra el color · ● de la fila pinta toda la fila."
+                : "Clic aplica la marca · clic derecho limpia la celda."}
+            </span>
             <span className="ml-auto">{formatNumber(rows.length)} personajes · {visibleTakeKeys.length} takes</span>
           </div>
         </div>

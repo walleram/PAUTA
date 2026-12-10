@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icons";
 import { useStudio } from "../../state/StudioContext";
 import { downloadText, slug, toCsv } from "../../lib/download";
+import { colorMeta } from "../../lib/colors";
 import { exportSave, isTauri } from "../../lib/ipc";
 import { formatNumber, percent } from "../../lib/format";
 import { formatMinutes } from "../../lib/timecode";
@@ -73,6 +74,27 @@ export function EstadilloView() {
   };
 
   const coveredCharacters = new Set(agendaPlan.convocations.flatMap((convocation) => convocation.assignments.flatMap((item) => item.characters)));
+
+  const effectiveColors = useMemo(() => {
+    const groups = new Map<string, { takes: number; characters: Set<string> }>();
+    for (const row of snapshot.graph.rows) {
+      for (const key of snapshot.graph.takeKeys) {
+        if (row.marks[key] === undefined) continue;
+        const color = (row.cellColors[key] ?? row.color).toLowerCase();
+        const entry = groups.get(color) ?? { takes: 0, characters: new Set<string>() };
+        entry.takes += 1;
+        entry.characters.add(row.character);
+        groups.set(color, entry);
+      }
+    }
+    return Array.from(groups.entries())
+      .map(([color, entry]) => ({
+        color,
+        takes: entry.takes,
+        characters: Array.from(entry.characters),
+      }))
+      .sort((left, right) => right.takes - left.takes);
+  }, [snapshot.graph]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -350,12 +372,15 @@ export function EstadilloView() {
           </tr>
         </thead>
         <tbody>
-          {estadillo.colors.map((color) => (
+          {effectiveColors.map((color) => (
             <tr key={color.color} className="border-b border-line/60 last:border-0 hover:bg-surface-2">
               <td className="px-3 py-2">
                 <span className="flex items-center gap-2">
                   <span className="h-3 w-3 rounded-sm" style={{ background: color.color }} />
-                  <span className="font-mono text-ink-2">{color.color}</span>
+                  <span className="font-mono text-ink-2">
+                    {colorMeta(color.color)?.name ?? "Personalizado"}
+                  </span>
+                  <span className="font-mono text-[9px] text-ink-3">{color.color}</span>
                 </span>
               </td>
               <td className="px-3 py-2 text-ink-2">{color.characters.join(" · ")}</td>
