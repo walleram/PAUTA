@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use pauta_core::{mr2_color_index_to_hex, normalize_hex_color};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -14,6 +15,8 @@ use serde::Serialize;
 pub struct CnvCastDto {
     pub character: String,
     pub actor: String,
+    /// Color normalizado (`#rrggbb`) o `None` si la base no lo aporta.
+    pub color: Option<String>,
     pub takes: u32,
     pub pending: u32,
 }
@@ -95,6 +98,9 @@ fn read_cnv(path: &Path) -> Result<CnvImportDto, String> {
         dto.cast.push(CnvCastDto {
             character,
             actor: estadillo.value(row, &["Actor"]),
+            color: parse_chart_color(
+                &estadillo.value(row, &["Color", "ColorPersonaje", "ColorFondo"]),
+            ),
             takes: parse_u32(&estadillo.value(row, &["Takes"])),
             pending: parse_u32(&estadillo.value(row, &["TakesPendientes", "Pendientes"])),
         });
@@ -225,6 +231,23 @@ fn normalize(value: &str) -> String {
         .replace('ñ', "n")
 }
 
+/// Traduce el color de una base cnv legacy.
+///
+/// Es el único punto del importador clásico que conoce los índices numéricos
+/// de MR2; el resto del dominio trabaja siempre con `#rrggbb`.
+fn parse_chart_color(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(index) = trimmed.parse::<u8>() {
+        if let Some(hex) = mr2_color_index_to_hex(index) {
+            return Some(hex.to_owned());
+        }
+    }
+    normalize_hex_color(trimmed)
+}
+
 fn parse_u32(value: &str) -> u32 {
     value
         .trim()
@@ -305,6 +328,15 @@ mod tests {
         let row = table.rows[0].clone();
         assert_eq!(table.value(&row, &["personaje"]), "MARTA");
         assert_eq!(table.value(&row, &["TakesPendientes"]), "2");
+    }
+
+    #[test]
+    fn translates_legacy_mr2_color_indices() {
+        assert_eq!(parse_chart_color("1").as_deref(), Some("#00b050"));
+        assert_eq!(parse_chart_color("16").as_deref(), Some("#64748b"));
+        assert_eq!(parse_chart_color("#E6007E").as_deref(), Some("#e6007e"));
+        assert_eq!(parse_chart_color(""), None);
+        assert_eq!(parse_chart_color("99"), None);
     }
 
     #[test]

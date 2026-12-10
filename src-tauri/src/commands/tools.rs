@@ -270,6 +270,9 @@ pub struct ExportRequest {
     /// Colores por celda del gráfico (`personaje\0take -> #RRGGBB`).
     #[serde(default)]
     pub cell_colors: std::collections::BTreeMap<String, String>,
+    /// Leyenda de colores (`#rrggbb -> nombre opcional`).
+    #[serde(default)]
+    pub color_labels: std::collections::BTreeMap<String, String>,
     /// `pdf`, `xlsx`, `csv`, `srt`, `rtf`, `xlm`, `dubcard-bmp`.
     pub format: String,
     /// Variante de CSV/XLM/PDF.
@@ -438,6 +441,7 @@ fn build_export(request: &ExportRequest, prepared: &Prepared) -> Result<Vec<u8>,
                 &info,
                 &convocatorias,
                 &request.cell_colors,
+                &request.color_labels,
             )
             .map_err(|error| error.to_string())
         }

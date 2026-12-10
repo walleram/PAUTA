@@ -78,7 +78,7 @@ export type GraphMark = "X" | "ST" | "VO" | "R" | "S" | "O";
 export interface GraphRow {
   character: string;
   actor: string;
-  color: string;
+  color: string | null;
   /** Overrides de color por celda (`take -> #RRGGBB`). */
   cellColors: Record<string, string>;
   marks: Record<string, GraphMark>;
@@ -95,7 +95,7 @@ export interface GraphData {
 export interface EstadilloRow {
   character: string;
   actor: string;
-  color: string;
+  color: string | null;
   takes: number;
   pending: number;
   lines: number;
@@ -109,7 +109,9 @@ export interface ActorTotal {
 }
 
 export interface ColorTotal {
-  color: string;
+  color: string | null;
+  /** Nombre opcional de la leyenda de convocatorias. */
+  label?: string | null;
   takes: number;
   characters: string[];
 }
@@ -141,7 +143,7 @@ export interface CharacterTake {
   character: string;
   takes: number;
   actor: string;
-  color: string;
+  color: string | null;
   pending: number;
   lines: number;
   words: number;
@@ -189,6 +191,8 @@ export interface ProjectSnapshot {
   scriptLines: ScriptLine[];
   graph: GraphData;
   estadillo: EstadilloData;
+  /** Leyenda de colores (`#rrggbb -> nombre opcional`). */
+  colorLabels: Record<string, string>;
   characters: CharacterTake[];
   dubCardActors: DubCardActor[];
   settings: SettingsSummary;
@@ -199,7 +203,7 @@ export interface ProjectSnapshot {
 export interface CastMember {
   character: string;
   actor: string;
-  color: string;
+  color: string | null;
   pending: number;
   /** Takes de una base legacy (cnv) cuando el guion aún no los aporta. */
   takes?: number;
@@ -216,6 +220,8 @@ export interface AnalyzeRequest {
   cast: CastMember[];
   marks: Array<{ character: string; take: string; mark: GraphMark | "" }>;
   cellColors: Array<{ character: string; take: string; color: string }>;
+  /** Leyenda de colores (`#rrggbb -> nombre opcional`). */
+  colorLabels: Record<string, string>;
   takeStates: Record<string, TakeState>;
   revisionPolicy: "latest" | "all" | "base";
 }

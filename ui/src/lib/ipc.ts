@@ -224,6 +224,7 @@ export interface ExportRequest {
   team: { director: string; assistant: string; translator: string; mixer: string };
   cast: CastInput[];
   cellColors?: Record<string, string>;
+  colorLabels?: Record<string, string>;
   format:
     | "pdf"
     | "xlsx"
@@ -271,7 +272,7 @@ export async function exportSave(request: ExportRequest): Promise<ExportDto | nu
 export interface StoredCastMember {
   character: string;
   actor: string;
-  color: string;
+  color: string | null;
   pending: number;
   takes: number;
 }
@@ -293,6 +294,7 @@ export interface StoredProject {
   takeStates: Record<string, string>;
   marks: Record<string, string>;
   cellColors?: Record<string, string>;
+  colorLabels?: Record<string, string>;
   agendaJson: string;
   dubcardJson: string;
   tcOffsetFrames?: number;
@@ -521,6 +523,7 @@ export async function mediaSetChannelFlags(
 export interface CnvCastDto {
   character: string;
   actor: string;
+  color: string | null;
   takes: number;
   pending: number;
 }

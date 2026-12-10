@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icons";
 import { useStudio } from "../../state/StudioContext";
 import { downloadText, slug, toCsv } from "../../lib/download";
-import { colorMeta } from "../../lib/colors";
+import { chartColorMeta, getColorLabel } from "../../constants/chartColors";
 import { exportSave, isTauri } from "../../lib/ipc";
 import { formatNumber, percent } from "../../lib/format";
 import { formatMinutes } from "../../lib/timecode";
@@ -41,11 +41,12 @@ export function EstadilloView() {
 
   const exportCsv = () => {
     const rows: Array<Array<string | number>> = [
-      ["Personaje", "Actor", "Color", "Takes", "Pendientes", "Líneas", "Rollos", "%"],
+      ["Personaje", "Actor", "Color", "Leyenda", "Takes", "Pendientes", "Líneas", "Rollos", "%"],
       ...estadillo.rows.map((row) => [
         row.character,
         row.actor || "Sin asignar",
-        row.color,
+        row.color ?? "",
+        getColorLabel(row.color, snapshot.colorLabels),
         row.takes,
         row.pending,
         row.lines,
@@ -54,6 +55,7 @@ export function EstadilloView() {
       ]),
       [
         "TOTAL",
+        "",
         "",
         "",
         estadillo.totalTakes,
@@ -75,26 +77,9 @@ export function EstadilloView() {
 
   const coveredCharacters = new Set(agendaPlan.convocations.flatMap((convocation) => convocation.assignments.flatMap((item) => item.characters)));
 
-  const effectiveColors = useMemo(() => {
-    const groups = new Map<string, { takes: number; characters: Set<string> }>();
-    for (const row of snapshot.graph.rows) {
-      for (const key of snapshot.graph.takeKeys) {
-        if (row.marks[key] === undefined) continue;
-        const color = (row.cellColors[key] ?? row.color).toLowerCase();
-        const entry = groups.get(color) ?? { takes: 0, characters: new Set<string>() };
-        entry.takes += 1;
-        entry.characters.add(row.character);
-        groups.set(color, entry);
-      }
-    }
-    return Array.from(groups.entries())
-      .map(([color, entry]) => ({
-        color,
-        takes: entry.takes,
-        characters: Array.from(entry.characters),
-      }))
-      .sort((left, right) => right.takes - left.takes);
-  }, [snapshot.graph]);
+  // El recuento por colores llega del mismo motor que El Gráfico y el Excel:
+  // color efectivo por celda + leyenda del proyecto.
+  const effectiveColors = estadillo.colors;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -293,7 +278,10 @@ export function EstadilloView() {
             <tr key={row.character} className="border-b border-line/60 last:border-0 hover:bg-surface-2">
               <td className="px-3 py-2">
                 <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full" style={{ background: row.color }} />
+                  <span
+                    className="h-2 w-2 rounded-full border border-black/20"
+                    style={{ background: row.color ?? "transparent" }}
+                  />
                   <span className="font-medium text-ink">{row.character}</span>
                 </span>
               </td>
@@ -310,7 +298,10 @@ export function EstadilloView() {
                 {percent(row.takes, total)}%
               </td>
               <td className="px-3 py-2">
-                <span className="h-1.5 w-12 rounded-full opacity-80" style={{ background: row.color }} />
+                <span
+                  className="h-1.5 w-12 rounded-full opacity-80"
+                  style={{ background: row.color ?? "transparent" }}
+                />
               </td>
             </tr>
           ))}
@@ -367,26 +358,37 @@ export function EstadilloView() {
         <thead className="sticky top-0 bg-surface-2">
           <tr className="text-left text-[9px] uppercase tracking-[0.12em] text-ink-3">
             <th className="border-b border-line px-3 py-2 font-medium">Color</th>
+            <th className="border-b border-line px-3 py-2 font-medium">Nombre</th>
+            <th className="border-b border-line px-3 py-2 font-medium">Leyenda</th>
             <th className="border-b border-line px-3 py-2 font-medium">Personajes</th>
             <th className="border-b border-line px-3 py-2 text-right font-medium">Takes</th>
           </tr>
         </thead>
         <tbody>
-          {effectiveColors.map((color) => (
-            <tr key={color.color} className="border-b border-line/60 last:border-0 hover:bg-surface-2">
-              <td className="px-3 py-2">
-                <span className="flex items-center gap-2">
-                  <span className="h-3 w-3 rounded-sm" style={{ background: color.color }} />
-                  <span className="font-mono text-ink-2">
-                    {colorMeta(color.color)?.name ?? "Personalizado"}
+          {effectiveColors.map((color) => {
+            const meta = chartColorMeta(color.color);
+            return (
+              <tr key={color.color ?? "sin-color"} className="border-b border-line/60 last:border-0 hover:bg-surface-2">
+                <td className="px-3 py-2">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 rounded-sm border border-black/20"
+                      style={{ background: color.color ?? "transparent" }}
+                    />
+                    <span className="font-mono text-[9px] text-ink-3">
+                      {color.color ?? "—"}
+                    </span>
                   </span>
-                  <span className="font-mono text-[9px] text-ink-3">{color.color}</span>
-                </span>
-              </td>
-              <td className="px-3 py-2 text-ink-2">{color.characters.join(" · ")}</td>
-              <td className="px-3 py-2 text-right font-mono text-brass">{color.takes}</td>
-            </tr>
-          ))}
+                </td>
+                <td className="px-3 py-2 font-mono text-ink-2">
+                  {meta?.name ?? "Sin color"}
+                </td>
+                <td className="px-3 py-2 text-ink-2">{color.label?.trim() || "—"}</td>
+                <td className="px-3 py-2 text-ink-2">{color.characters.join(" · ")}</td>
+                <td className="px-3 py-2 text-right font-mono text-brass">{color.takes}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     );

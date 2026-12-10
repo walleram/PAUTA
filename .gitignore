@@ -17,6 +17,7 @@ dist/
 packaging/*.dmg
 packaging/*.msi
 packaging/*.exe
+instaladores/
 
 # Runtime empaquetado de libVLC (generado por scripts/bundle_vlc_macos.sh)
 src-tauri/resources/

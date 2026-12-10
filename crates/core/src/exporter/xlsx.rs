@@ -1,9 +1,12 @@
 //! Exportador Excel multi-hoja (`.xlsx`) (SPEC §9.9.2).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use thiserror::Error;
 
+use crate::color::{
+    chart_color_name, color_label, contrast_text_color, hex_to_rgb_u32, normalize_hex_color,
+};
 use crate::convocatorias::Convocatoria;
 use crate::estadillo::Estadillo;
 use crate::parser::{Script, ScriptLineKind};
@@ -50,8 +53,10 @@ pub fn export_xlsx(
     info: &XlsxProjectInfo,
     convocatorias: &[Convocatoria],
     cell_colors: &BTreeMap<String, String>,
+    color_labels: &BTreeMap<String, String>,
 ) -> Result<Vec<u8>, XlsxError> {
-    let estadillo = Estadillo::from_script(script, cast, settings);
+    let estadillo =
+        Estadillo::from_script_with_colors(script, cast, settings, cell_colors, color_labels);
     let mut workbook = Workbook::new();
     let heading = Format::new().set_bold().set_background_color(0x1F2A44).set_font_color(0xFFFFFF);
     let bold = Format::new().set_bold();
@@ -104,29 +109,73 @@ pub fn export_xlsx(
     {
         let sheet = workbook.add_worksheet();
         sheet.set_name("Estadillo").map_err(writer)?;
-        let mut rows = vec![vec![
-            "Personaje".to_owned(),
-            "Actor".to_owned(),
-            "Takes".to_owned(),
-            "Pendientes".to_owned(),
-            "Líneas".to_owned(),
-            "% del total".to_owned(),
-        ]];
-        let total = estadillo.total_takes().max(1) as f64;
-        for row in &estadillo.rows {
-            rows.push(vec![
-                row.character.clone(),
-                row.actor.clone().unwrap_or_default(),
-                row.takes.to_string(),
-                row.pending.to_string(),
-                row.lines.to_string(),
-                format!("{:.1}%", f64::from(row.takes) / total * 100.0),
-            ]);
+        let headers = [
+            "Personaje",
+            "Actor",
+            "Color",
+            "Leyenda",
+            "Takes",
+            "Pendientes",
+            "Líneas",
+            "% del total",
+        ];
+        for (column, header) in headers.iter().enumerate() {
+            sheet
+                .write_string_with_format(0, column as u16, *header, &heading)
+                .map_err(writer)?;
         }
-        write_grid(sheet, &rows, &heading, &bold)?;
+        let total = estadillo.total_takes().max(1) as f64;
+        for (index, row) in estadillo.rows.iter().enumerate() {
+            let row_number = (index + 1) as u32;
+            sheet
+                .write_string(row_number, 0, row.character.as_str())
+                .map_err(writer)?;
+            sheet
+                .write_string(row_number, 1, row.actor.clone().unwrap_or_default().as_str())
+                .map_err(writer)?;
+            match row.color.as_deref().and_then(normalize_hex_color) {
+                Some(hex) => {
+                    let format = color_cell_format(&hex);
+                    sheet
+                        .write_string_with_format(row_number, 2, hex.as_str(), &format)
+                        .map_err(writer)?;
+                    sheet
+                        .write_string(
+                            row_number,
+                            3,
+                            color_label(&hex, color_labels).unwrap_or(""),
+                        )
+                        .map_err(writer)?;
+                }
+                None => {
+                    sheet
+                        .write_string(row_number, 2, "Sin color")
+                        .map_err(writer)?;
+                    sheet.write_string(row_number, 3, "").map_err(writer)?;
+                }
+            }
+            sheet
+                .write_number(row_number, 4, f64::from(row.takes))
+                .map_err(writer)?;
+            sheet
+                .write_number(row_number, 5, f64::from(row.pending))
+                .map_err(writer)?;
+            sheet
+                .write_number(row_number, 6, f64::from(row.lines))
+                .map_err(writer)?;
+            sheet
+                .write_string(
+                    row_number,
+                    7,
+                    format!("{:.1}%", f64::from(row.takes) / total * 100.0),
+                )
+                .map_err(writer)?;
+        }
         sheet.set_freeze_panes(1, 0).map_err(writer)?;
         sheet.set_column_width(0, 24).map_err(writer)?;
         sheet.set_column_width(1, 24).map_err(writer)?;
+        sheet.set_column_width(2, 14).map_err(writer)?;
+        sheet.set_column_width(3, 22).map_err(writer)?;
     }
 
     write_totals_sheet(
@@ -140,29 +189,7 @@ pub fn export_xlsx(
         &heading,
         &bold,
     )?;
-    write_totals_sheet(
-        &mut workbook,
-        "Por color",
-        "Color",
-        if cell_colors.is_empty() {
-            estadillo
-                .colors
-                .iter()
-                .map(|item| {
-                    (
-                        item.color.clone().unwrap_or_default(),
-                        item.takes,
-                        item.characters.join(", "),
-                    )
-                })
-                .collect::<Vec<_>>()
-        } else {
-            effective_color_rows(script, cast, cell_colors)
-        }
-        .into_iter(),
-        &heading,
-        &bold,
-    )?;
+    write_color_totals_sheet(&mut workbook, &estadillo, &heading)?;
     write_totals_sheet(
         &mut workbook,
         "Por rollo",
@@ -279,40 +306,64 @@ pub fn export_xlsx(
     workbook.save_to_buffer().map_err(writer)
 }
 
-fn effective_color_rows(
-    script: &Script,
-    cast: &CastIndex,
-    cell_colors: &BTreeMap<String, String>,
-) -> Vec<(String, u32, String)> {
-    let mut grouped: BTreeMap<String, (u32, BTreeSet<String>)> = BTreeMap::new();
-    for take in &script.takes {
-        let key = take.key();
-        for character in &take.characters {
-            let override_key = format!("{character}\u{0}{key}");
-            let color = cell_colors
-                .get(&override_key)
-                .cloned()
-                .or_else(|| cast.color_for(character).map(str::to_owned));
-            let Some(color) = color else {
-                continue;
-            };
-            let entry = grouped.entry(color).or_default();
-            entry.0 += 1;
-            entry.1.insert(character.clone());
-        }
+fn write_color_totals_sheet(
+    workbook: &mut Workbook,
+    estadillo: &Estadillo,
+    heading: &Format,
+) -> Result<(), XlsxError> {
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Por color").map_err(writer)?;
+    for (column, header) in ["Color", "Nombre", "Leyenda", "Takes", "Personajes"]
+        .iter()
+        .enumerate()
+    {
+        sheet
+            .write_string_with_format(0, column as u16, *header, heading)
+            .map_err(writer)?;
     }
-    let mut rows: Vec<(String, u32, String)> = grouped
-        .into_iter()
-        .map(|(color, (takes, characters))| {
-            (
-                color,
-                takes,
-                characters.into_iter().collect::<Vec<_>>().join(", "),
-            )
-        })
-        .collect();
-    rows.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    rows
+    for (index, total) in estadillo.colors.iter().enumerate() {
+        let row = (index + 1) as u32;
+        match total.color.as_deref().and_then(normalize_hex_color) {
+            Some(hex) => {
+                let format = color_cell_format(&hex);
+                sheet
+                    .write_string_with_format(row, 0, hex.as_str(), &format)
+                    .map_err(writer)?;
+                sheet
+                    .write_string(row, 1, chart_color_name(&hex).unwrap_or("Personalizado"))
+                    .map_err(writer)?;
+            }
+            None => {
+                sheet.write_string(row, 0, "Sin color").map_err(writer)?;
+                sheet.write_string(row, 1, "Sin color").map_err(writer)?;
+            }
+        }
+        sheet
+            .write_string(row, 2, total.label.as_deref().unwrap_or(""))
+            .map_err(writer)?;
+        sheet
+            .write_number(row, 3, f64::from(total.takes))
+            .map_err(writer)?;
+        sheet
+            .write_string(row, 4, total.characters.join(", "))
+            .map_err(writer)?;
+    }
+    sheet.set_column_width(0, 14).map_err(writer)?;
+    sheet.set_column_width(1, 18).map_err(writer)?;
+    sheet.set_column_width(2, 24).map_err(writer)?;
+    sheet.set_column_width(4, 60).map_err(writer)?;
+    Ok(())
+}
+
+fn color_cell_format(hex: &str) -> Format {
+    let mut format = Format::new().set_bold();
+    if let Some(background) = hex_to_rgb_u32(hex) {
+        format = format.set_background_color(background);
+    }
+    if let Some(font) = hex_to_rgb_u32(contrast_text_color(hex)) {
+        format = format.set_font_color(font);
+    }
+    format
 }
 
 fn write_totals_sheet(
@@ -385,7 +436,7 @@ mod tests {
     const SCRIPT: &str = "TAKE #1\r\n00:00:10\r\n*MARTA*\tHola.\r\n*JACK*\tAdiós.\r\nTAKE #2\r\n00:00:20\r\n*MARTA*\tOtra vez.\r\n";
 
     #[test]
-    fn color_rows_keep_cell_color_overrides() {
+    fn color_rows_keep_cell_color_overrides_and_labels() {
         let script = parse_script(SCRIPT, &ParseOptions::default());
         let cast = CastIndex::from_members([crate::production::CastMember {
             character: "MARTA".into(),
@@ -395,15 +446,19 @@ mod tests {
             color: Some("#00b050".into()),
             is_subtitle: false,
         }]);
-        let mut overrides = BTreeMap::new();
-        overrides.insert("MARTA\u{0}2".to_owned(), "#e6007e".to_owned());
-        let rows = effective_color_rows(&script, &cast, &overrides);
-        let magenta = rows
+        let settings = LegacySettings::parse("").expect("settings vacío");
+        let overrides = BTreeMap::from([("MARTA\u{0}2".to_owned(), "#e6007e".to_owned())]);
+        let labels = BTreeMap::from([("#e6007e".to_owned(), "Lunes Mañana".to_owned())]);
+        let estadillo =
+            Estadillo::from_script_with_colors(&script, &cast, &settings, &overrides, &labels);
+        let magenta = estadillo
+            .colors
             .iter()
-            .find(|(color, _, _)| color == "#e6007e")
+            .find(|total| total.color.as_deref() == Some("#e6007e"))
             .expect("magenta");
-        assert_eq!(magenta.1, 1);
-        assert_eq!(magenta.2, "MARTA");
+        assert_eq!(magenta.takes, 1);
+        assert_eq!(magenta.characters, vec!["MARTA".to_owned()]);
+        assert_eq!(magenta.label.as_deref(), Some("Lunes Mañana"));
     }
 
     #[test]
@@ -442,6 +497,7 @@ mod tests {
                     takes_per_hour: 20,
                 }],
             }],
+            &BTreeMap::new(),
             &BTreeMap::new(),
         )
         .expect("xlsx");

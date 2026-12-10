@@ -39,7 +39,7 @@ import {
   type ImportDto,
 } from "./lib/ipc";
 import { downloadText, slug } from "./lib/download";
-import { CONVOCATION_COLORS } from "./lib/colors";
+import { chartColorForIndex, normalizeHexColor } from "./constants/chartColors";
 import { formatTimecode, fpsValue, parseTimecode } from "./lib/timecode";
 import { StudioProvider, useStudio } from "./state/StudioContext";
 import { PlayerProvider, usePlayer } from "./state/PlayerContext";
@@ -346,12 +346,11 @@ function StudioApp() {
       translator: dto.translator,
       mixer: dto.mixer,
     });
-    const palette = CONVOCATION_COLORS.map((color) => color.hex);
     setCast(
       dto.cast.map((member, index) => ({
         character: member.character,
         actor: member.actor,
-        color: palette[index % palette.length] ?? "#00b050",
+        color: normalizeHexColor(member.color) ?? chartColorForIndex(index),
         pending: member.pending,
         takes: member.takes,
       })),

@@ -129,15 +129,3 @@
   --pt-shadow-panel: 0 8px 24px rgb(44 40 32 / 12%);
   --pt-shadow-dialog: 0 24px 64px rgb(44 40 32 / 18%);
 }
-
-/* Paleta fija de personajes: no depende del tema. */
-:root {
-  --pt-character-1: #3fae6a;
-  --pt-character-2: #d9534f;
-  --pt-character-3: #3e7bd6;
-  --pt-character-4: #d9a521;
-  --pt-character-5: #2fa8b8;
-  --pt-character-6: #b052c0;
-  --pt-character-7: #d97a2b;
-  --pt-character-8: #6c5ce7;
-}

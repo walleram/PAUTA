@@ -44,8 +44,10 @@ pub struct ActorTotal {
 /// Total agregado por color.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColorTotal {
-    /// Color del gráfico.
+    /// Color del gráfico (`None` = sin color).
     pub color: Option<String>,
+    /// Nombre opcional de la leyenda de convocatorias.
+    pub label: Option<String>,
     /// Takes sumados.
     pub takes: u32,
     /// Personajes con ese color.
@@ -112,6 +114,24 @@ pub struct Estadillo {
 impl Estadillo {
     /// Construye el estadillo desde el guion, el reparto y `settings`.
     pub fn from_script(script: &Script, cast: &CastIndex, settings: &LegacySettings) -> Self {
+        Self::from_script_with_colors(
+            script,
+            cast,
+            settings,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+    }
+
+    /// Construye el estadillo aplicando overrides de color por celda y la
+    /// leyenda de colores del proyecto.
+    pub fn from_script_with_colors(
+        script: &Script,
+        cast: &CastIndex,
+        settings: &LegacySettings,
+        cell_colors: &BTreeMap<String, String>,
+        color_labels: &BTreeMap<String, String>,
+    ) -> Self {
         let stats = ScriptStats::from_script(script);
         let mut characters = stats.characters.clone();
         for member in cast.values() {
@@ -129,7 +149,9 @@ impl Estadillo {
                 EstadilloRow {
                     character: character.clone(),
                     actor: member.and_then(|item| item.actor.clone()),
-                    color: member.and_then(|item| item.color.clone()),
+                    color: member
+                        .and_then(|item| item.color.as_deref())
+                        .and_then(crate::color::normalize_hex_color),
                     takes: saturating_u32(character_stats.takes),
                     pending: member.map(|item| item.pending).unwrap_or(0),
                     lines: saturating_u32(character_stats.lines),
@@ -149,9 +171,15 @@ impl Estadillo {
         let banda_aparte =
             TimeEstimate::from_takes(total_takes, settings.takes_per_hour_banda_aparte());
 
+        let colors = if cell_colors.is_empty() {
+            color_totals(&rows, color_labels)
+        } else {
+            effective_color_totals(script, &rows, cast, cell_colors, color_labels)
+        };
+
         Self {
             actors: actor_totals(&rows),
-            colors: color_totals(&rows),
+            colors,
             rolls: roll_totals(script),
             rows,
             stats,
@@ -221,19 +249,78 @@ fn actor_totals(rows: &[EstadilloRow]) -> Vec<ActorTotal> {
     totals
 }
 
-fn color_totals(rows: &[EstadilloRow]) -> Vec<ColorTotal> {
+fn color_totals(
+    rows: &[EstadilloRow],
+    labels: &BTreeMap<String, String>,
+) -> Vec<ColorTotal> {
     let mut grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)> = BTreeMap::new();
     for row in rows {
         let entry = grouped.entry(row.color.clone()).or_default();
         entry.0 += row.takes;
         entry.1.insert(row.character.clone());
     }
+    sorted_color_totals(grouped, labels)
+}
+
+/// Agrupa por color efectivo: override de celda o color del personaje.
+fn effective_color_totals(
+    script: &Script,
+    rows: &[EstadilloRow],
+    cast: &CastIndex,
+    cell_colors: &BTreeMap<String, String>,
+    labels: &BTreeMap<String, String>,
+) -> Vec<ColorTotal> {
+    let mut grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+
+    for take in &script.takes {
+        let take_key = take.key();
+        for character in &take.characters {
+            seen.insert(character.clone());
+            let override_key = format!("{character}\u{0}{take_key}");
+            let color = cell_colors
+                .get(&override_key)
+                .and_then(|value| crate::color::normalize_hex_color(value))
+                .or_else(|| {
+                    cast.color_for(character)
+                        .and_then(crate::color::normalize_hex_color)
+                });
+            let entry = grouped.entry(color).or_default();
+            entry.0 += 1;
+            entry.1.insert(character.clone());
+        }
+    }
+
+    // Personajes con takes de una base legacy que no aparecen en el guion.
+    for row in rows {
+        if seen.contains(&row.character) || row.takes == 0 {
+            continue;
+        }
+        let entry = grouped.entry(row.color.clone()).or_default();
+        entry.0 += row.takes;
+        entry.1.insert(row.character.clone());
+    }
+
+    sorted_color_totals(grouped, labels)
+}
+
+fn sorted_color_totals(
+    grouped: BTreeMap<Option<String>, (u32, BTreeSet<String>)>,
+    labels: &BTreeMap<String, String>,
+) -> Vec<ColorTotal> {
     let mut totals: Vec<ColorTotal> = grouped
         .into_iter()
-        .map(|(color, (takes, characters))| ColorTotal {
-            color,
-            takes,
-            characters: characters.into_iter().collect(),
+        .map(|(color, (takes, characters))| {
+            let label = color
+                .as_deref()
+                .and_then(|value| crate::color::color_label(value, labels))
+                .map(str::to_owned);
+            ColorTotal {
+                color,
+                label,
+                takes,
+                characters: characters.into_iter().collect(),
+            }
         })
         .collect();
     totals.sort_by(|left, right| {
@@ -332,6 +419,36 @@ mod tests {
         assert_eq!(estadillo.rolls[0].roll, 1);
         assert_eq!(estadillo.rolls[0].takes, 2);
         assert_eq!(estadillo.rolls[1].takes, 1);
+    }
+
+    #[test]
+    fn effective_colors_apply_cell_overrides_and_labels() {
+        let cell_colors = BTreeMap::from([(
+            "JACK\u{0}1".to_owned(),
+            "#E6007E".to_owned(),
+        )]);
+        let labels = BTreeMap::from([(
+            "#e6007e".to_owned(),
+            "Lunes Mañana".to_owned(),
+        )]);
+        let estadillo =
+            Estadillo::from_script_with_colors(&script(), &cast(), &settings(), &cell_colors, &labels);
+        let magenta = estadillo
+            .colors
+            .iter()
+            .find(|total| total.color.as_deref() == Some("#e6007e"))
+            .expect("color con override");
+        assert_eq!(magenta.takes, 1);
+        assert_eq!(magenta.label.as_deref(), Some("Lunes Mañana"));
+        assert_eq!(magenta.characters, vec!["JACK".to_owned()]);
+
+        let red = estadillo
+            .colors
+            .iter()
+            .find(|total| total.color.as_deref() == Some("#ff0000"))
+            .expect("color base de MARTA");
+        assert_eq!(red.takes, 2);
+        assert_eq!(red.label, None);
     }
 
     #[test]

@@ -8,6 +8,8 @@
 //! - [`parser`]: lectura/escritura conservadora del formato de guion de MR2.
 //! - [`settings`] y [`legacy_files`]: archivos `settings`, bancos `1`/`2`,
 //!   `macros` y `Actores.txt`.
+//! - [`color`]: catálogo curado de 16 colores, normalización `#rrggbb`,
+//!   contraste automático y traductor de índices legacy de MR2.
 //! - [`revision`]: claves `14A`/`14B` y políticas de cómputo.
 //! - [`stats`], [`breakdown`], [`production`], [`graph`], [`estadillo`],
 //!   [`convocatorias`], [`dubcard`]: estructura de pautado y producción.
@@ -19,6 +21,7 @@
 #![deny(unsafe_code)]
 
 pub mod breakdown;
+pub mod color;
 pub mod convocatorias;
 pub mod dubcard;
 pub mod encoding;
@@ -41,6 +44,11 @@ pub(crate) mod tokenizer;
 pub use breakdown::{
     adaptive_breakdown, breakdown_by_character, character_name, remove_empty_lines, repair_characters,
     repautar, strip_take_headers, BreakdownConfig, BreakdownError, BreakdownResult, BreakdownStats,
+};
+pub use color::{
+    chart_color_at, chart_color_name, color_label, contrast_text_color, hex_to_mr2_color_index,
+    hex_to_rgb, hex_to_rgb_u32, mr2_color_index_to_hex, normalize_hex_color, relative_luminance,
+    ChartColor, CHART_COLORS, CONTRAST_DARK, CONTRAST_LIGHT,
 };
 pub use convocatorias::{
     estimated_end_minutes, Agenda, AgendaConflict, AgendaError, Assignment, Convocatoria, Shift,

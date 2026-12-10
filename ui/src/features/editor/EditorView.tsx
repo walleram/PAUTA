@@ -13,6 +13,7 @@ import { VideoPanel } from "../../components/VideoPanel";
 import { useStudio } from "../../state/StudioContext";
 import { usePlayer } from "../../state/PlayerContext";
 import { clamp, cx, formatNumber } from "../../lib/format";
+import { getContrastTextColor } from "../../constants/chartColors";
 import { runMacro, type MacroContext, type TakeMode } from "../../lib/macros";
 import { formatTimecode, fpsValue, isValidTimecode, parseTimecode, timecodeToFrames } from "../../lib/timecode";
 import { breakdownPreview, isTauri } from "../../lib/ipc";
@@ -228,13 +229,21 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
         if (character) {
           const token = character[2] ?? "";
           const name = token.replace(/\*/g, "");
-          const color = characterColors.get(name);
+          const color = characterColors.get(name) ?? null;
           body = (
             <>
               <span>{character[1]}</span>
               <span
-                className={paper ? "mr2-paper-character" : cx("font-semibold", !color && "text-brass")}
-                style={color ? { color } : undefined}
+                className={cx(
+                  "rounded px-0.5",
+                  paper ? "mr2-paper-character" : "font-semibold",
+                  !color && (paper ? "text-brass" : "text-brass"),
+                )}
+                style={
+                  color
+                    ? { backgroundColor: color, color: getContrastTextColor(color) }
+                    : undefined
+                }
               >
                 {token}
               </span>

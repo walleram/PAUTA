@@ -3,8 +3,9 @@
 //! Las reglas de cómputo están en SPEC.md §4.8: `ST`, `VO`, `R` y `S` no
 //! cuentan para el actor; `X` y `O` sí.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
+use crate::color::normalize_hex_color;
 use crate::parser::Script;
 use crate::production::CastIndex;
 
@@ -52,8 +53,10 @@ pub struct CharacterRow {
     pub character: String,
     /// Actor asignado, si lo hay.
     pub actor: Option<String>,
-    /// Color del personaje (hex o token).
+    /// Color base del personaje (`#rrggbb`).
     pub color: Option<String>,
+    /// Overrides de color por celda (`take -> #rrggbb`).
+    pub cell_colors: BTreeMap<String, String>,
     /// Marcas alineadas con las claves de take de la matriz.
     pub marks: Vec<Option<GraphMark>>,
 }
@@ -70,6 +73,14 @@ impl CharacterRow {
     /// Total de apariciones, independientemente de la marca.
     pub fn total_appearances(&self) -> usize {
         self.marks.iter().filter(|mark| mark.is_some()).count()
+    }
+
+    /// Color efectivo de una celda: override individual o color del personaje.
+    pub fn effective_color(&self, take: &str) -> Option<&str> {
+        self.cell_colors
+            .get(take)
+            .map(String::as_str)
+            .or(self.color.as_deref())
     }
 }
 
@@ -121,13 +132,36 @@ impl GraphMatrix {
                 CharacterRow {
                     character,
                     actor: member.and_then(|item| item.actor.clone()),
-                    color: member.and_then(|item| item.color.clone()),
+                    color: member
+                        .and_then(|item| item.color.as_deref())
+                        .and_then(normalize_hex_color),
+                    cell_colors: BTreeMap::new(),
                     marks,
                 }
             })
             .collect();
 
         Self { take_keys, rows }
+    }
+
+    /// Incorpora los overrides de color por celda.
+    ///
+    /// La clave usa el formato `personaje\u{0}take`, igual que el proyecto.
+    /// Los colores se normalizan y se descartan los que no son hexadecimales.
+    pub fn apply_cell_colors(&mut self, cell_colors: &BTreeMap<String, String>) {
+        let take_keys = self.take_keys.clone();
+        for row in &mut self.rows {
+            row.cell_colors.clear();
+            for key in &take_keys {
+                let composite = format!("{}\u{0}{key}", row.character);
+                let Some(raw) = cell_colors.get(&composite) else {
+                    continue;
+                };
+                if let Some(color) = normalize_hex_color(raw) {
+                    row.cell_colors.insert(key.clone(), color);
+                }
+            }
+        }
     }
 
     /// Totales por take (cuántos personajes intervienen en cada columna).
@@ -181,12 +215,14 @@ mod tests {
                     character: "MARTA".into(),
                     actor: Some("Eva".into()),
                     color: None,
+                    cell_colors: BTreeMap::new(),
                     marks: vec![Some(GraphMark::Normal), None, Some(GraphMark::Other)],
                 },
                 CharacterRow {
                     character: "JACK".into(),
                     actor: Some("Pedro".into()),
                     color: None,
+                    cell_colors: BTreeMap::new(),
                     marks: vec![Some(GraphMark::Normal), Some(GraphMark::Soundtrack), None],
                 },
             ],
@@ -233,5 +269,24 @@ mod tests {
         let matrix = GraphMatrix::from_script_with_cast(&script, &cast);
         assert_eq!(matrix.rows[0].actor.as_deref(), Some("Eva López"));
         assert_eq!(matrix.rows[0].color.as_deref(), Some("#ff0000"));
+    }
+
+    #[test]
+    fn applies_and_normalizes_cell_color_overrides() {
+        use crate::parser::{parse_script, ParseOptions};
+
+        let script = parse_script(
+            "TAKE #1\r\n00:00:10\r\n*MARTA*\tHola.\r\n\
+             TAKE #2\r\n00:00:20\r\n*MARTA*\tOtra vez.\r\n",
+            &ParseOptions::default(),
+        );
+        let mut matrix = GraphMatrix::from_script(&script);
+        matrix.apply_cell_colors(&BTreeMap::from([(
+            "MARTA\u{0}2".to_owned(),
+            "#E6007E".to_owned(),
+        )]));
+        assert_eq!(matrix.rows[0].cell_colors.get("2").map(String::as_str), Some("#e6007e"));
+        assert_eq!(matrix.rows[0].effective_color("2"), Some("#e6007e"));
+        assert_eq!(matrix.rows[0].effective_color("1"), None);
     }
 }

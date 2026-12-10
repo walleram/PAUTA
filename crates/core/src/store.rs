@@ -42,9 +42,9 @@ pub struct StoredCastMember {
     /// Actor asignado.
     #[serde(default)]
     pub actor: String,
-    /// Color hex.
+    /// Color hex (`None` = sin color).
     #[serde(default)]
-    pub color: String,
+    pub color: Option<String>,
     /// Takes pendientes.
     #[serde(default)]
     pub pending: u32,
@@ -105,6 +105,9 @@ pub struct StoredProject {
     /// Colores por celda del gráfico (`personaje\u{0}take -> #RRGGBB`).
     #[serde(default)]
     pub cell_colors: BTreeMap<String, String>,
+    /// Leyenda de colores (`#rrggbb -> nombre de convocatoria`).
+    #[serde(default)]
+    pub color_labels: BTreeMap<String, String>,
     /// Agenda serializada tal como la usa la UI.
     #[serde(default)]
     pub agenda_json: String,
@@ -142,6 +145,8 @@ struct ProjectExtra {
     video_path: String,
     #[serde(default)]
     cell_colors: BTreeMap<String, String>,
+    #[serde(default)]
+    color_labels: BTreeMap<String, String>,
 }
 
 fn default_id() -> String {
@@ -173,6 +178,7 @@ pub fn save_project(path: &Path, project: &StoredProject) -> Result<(), StoreErr
         tc_offset_source: project.tc_offset_source.clone(),
         video_path: project.video_path.clone(),
         cell_colors: project.cell_colors.clone(),
+        color_labels: project.color_labels.clone(),
     };
     let extra_json = serde_json::to_string(&extra)?;
     transaction.execute(
@@ -317,6 +323,7 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
         tc_offset_source: extra.tc_offset_source,
         video_path: extra.video_path,
         cell_colors: extra.cell_colors,
+        color_labels: extra.color_labels,
         created_at: row.get(15)?,
         updated_at: row.get(16)?,
         cast: Vec::new(),
@@ -332,7 +339,7 @@ pub fn load_project(path: &Path) -> Result<StoredProject, StoreError> {
         Ok(StoredCastMember {
             character: row.get(0)?,
             actor: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-            color: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            color: row.get::<_, Option<String>>(2)?,
             pending: row.get::<_, i64>(3)?.max(0) as u32,
             takes: row.get::<_, i64>(4)?.max(0) as u32,
         })
@@ -495,7 +502,7 @@ mod tests {
             cast: vec![StoredCastMember {
                 character: "MARTA".into(),
                 actor: "Eva".into(),
-                color: "#ff0000".into(),
+                color: Some("#ff0000".into()),
                 pending: 1,
                 takes: 2,
             }],
@@ -504,6 +511,10 @@ mod tests {
             cell_colors: BTreeMap::from([(
                 "MARTA\u{0}1".to_owned(),
                 "#ff6b6b".to_owned(),
+            )]),
+            color_labels: BTreeMap::from([(
+                "#ff6b6b".to_owned(),
+                "Lunes Mañana".to_owned(),
             )]),
             agenda_json: "[{\"id\":\"conv-1\"}]".into(),
             dubcard_json: "{\"title\":\"DEMO\"}".into(),
@@ -535,6 +546,10 @@ mod tests {
         assert_eq!(
             loaded.cell_colors.get("MARTA\u{0}1"),
             Some(&"#ff6b6b".to_owned())
+        );
+        assert_eq!(
+            loaded.color_labels.get("#ff6b6b"),
+            Some(&"Lunes Mañana".to_owned())
         );
         assert_eq!(loaded.agenda_json, original.agenda_json);
         assert_eq!(loaded.tc_offset_frames, 82650);

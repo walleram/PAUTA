@@ -1,5 +1,5 @@
 import { demoSettings } from "../data/demo";
-import { DEFAULT_CHARACTER_COLORS } from "./colors";
+import { chartColorForIndex, normalizeHexColor } from "../constants/chartColors";
 import type {
   ActorTotal,
   AnalyzeRequest,
@@ -21,8 +21,6 @@ import type {
   TakeSummary,
   TimeEstimate,
 } from "../types";
-
-const PALETTE = DEFAULT_CHARACTER_COLORS;
 
 interface DraftTake {
   key: string;
@@ -140,7 +138,7 @@ export function analyzeLocally(request: AnalyzeRequest): ProjectSnapshot {
       castMap.set(character, {
         character,
         actor: "",
-        color: PALETTE[castMap.size % PALETTE.length] ?? "#71808f",
+        color: chartColorForIndex(castMap.size),
         pending: 0,
       });
     }
@@ -198,7 +196,15 @@ export function analyzeLocally(request: AnalyzeRequest): ProjectSnapshot {
   };
 
   const graph = buildGraph(takeSummaries, charactersInOrder, castMap, request.marks, request.cellColors);
-  const estadillo = buildEstadillo(takeSummaries, charactersInOrder, castMap, stats, demoSettings);
+  const estadillo = buildEstadillo(
+    takeSummaries,
+    charactersInOrder,
+    castMap,
+    stats,
+    demoSettings,
+    request.cellColors,
+    request.colorLabels,
+  );
   const characters: CharacterTake[] = charactersInOrder.map((character) => {
     const entry = stats.get(character) ?? { takes: 0, lines: 0, words: 0 };
     const member = castMap.get(character);
@@ -206,7 +212,7 @@ export function analyzeLocally(request: AnalyzeRequest): ProjectSnapshot {
       character,
       takes: entry.takes,
       actor: member?.actor ?? "",
-      color: member?.color ?? PALETTE[0] ?? "#71808f",
+      color: normalizeHexColor(member?.color),
       pending: member?.pending ?? 0,
       lines: entry.lines,
       words: entry.words,
@@ -231,6 +237,7 @@ export function analyzeLocally(request: AnalyzeRequest): ProjectSnapshot {
     scriptLines: allLines,
     graph,
     estadillo,
+    colorLabels: request.colorLabels ?? {},
     characters,
     dubCardActors,
     settings: demoSettings,
@@ -259,7 +266,7 @@ function buildGraph(
     return {
       character,
       actor: cast.get(character)?.actor ?? "",
-      color: cast.get(character)?.color ?? PALETTE[0] ?? "#71808f",
+      color: normalizeHexColor(cast.get(character)?.color),
       cellColors: {},
       marks: rowMarks,
       total: Object.values(rowMarks).filter(markCounts).length,
@@ -281,8 +288,10 @@ function buildGraph(
 
   for (const cell of cellColors) {
     const row = rows.find((item) => item.character === cell.character);
-    if (!row || !takeKeys.includes(cell.take) || !cell.color) continue;
-    row.cellColors[cell.take] = cell.color;
+    if (!row || !takeKeys.includes(cell.take)) continue;
+    const normalized = normalizeHexColor(cell.color);
+    if (normalized) row.cellColors[cell.take] = normalized;
+    else delete row.cellColors[cell.take];
   }
 
   const takeTotals = takeKeys.map(
@@ -298,6 +307,8 @@ function buildEstadillo(
   cast: Map<string, CastMember>,
   stats: Map<string, CharacterStats>,
   settings: typeof demoSettings,
+  cellColors: AnalyzeRequest["cellColors"],
+  colorLabels: Record<string, string>,
 ): EstadilloData {
   const rows: EstadilloRow[] = characters
     .map((character) => {
@@ -313,7 +324,7 @@ function buildEstadillo(
       return {
         character,
         actor: member?.actor ?? "",
-        color: member?.color ?? PALETTE[0] ?? "#71808f",
+        color: normalizeHexColor(member?.color),
         takes: entry.takes,
         pending: member?.pending ?? 0,
         lines: entry.lines,
@@ -323,18 +334,39 @@ function buildEstadillo(
     .sort((left, right) => right.takes - left.takes || left.character.localeCompare(right.character));
 
   const actorGroups = new Map<string, { takes: number; characters: Set<string> }>();
-  const colorGroups = new Map<string, { takes: number; characters: Set<string> }>();
   for (const row of rows) {
     const actorKey = row.actor || "Sin asignar";
     const actorEntry = actorGroups.get(actorKey) ?? { takes: 0, characters: new Set<string>() };
     actorEntry.takes += row.takes;
     actorEntry.characters.add(row.character);
     actorGroups.set(actorKey, actorEntry);
+  }
 
-    const colorEntry = colorGroups.get(row.color) ?? { takes: 0, characters: new Set<string>() };
-    colorEntry.takes += row.takes;
-    colorEntry.characters.add(row.character);
-    colorGroups.set(row.color, colorEntry);
+  const colorGroups = new Map<string | null, { takes: number; characters: Set<string> }>();
+  const addColor = (color: string | null, character: string, count: number) => {
+    const entry = colorGroups.get(color) ?? { takes: 0, characters: new Set<string>() };
+    entry.takes += count;
+    entry.characters.add(character);
+    colorGroups.set(color, entry);
+  };
+  const overrides = new Map<string, string | null>();
+  for (const cell of cellColors) {
+    overrides.set(`${cell.character}\u0000${cell.take}`, normalizeHexColor(cell.color));
+  }
+  const seenInScript = new Set<string>();
+  for (const take of takes) {
+    for (const character of take.characters) {
+      seenInScript.add(character);
+      const overrideKey = `${character}\u0000${take.key}`;
+      const color = overrides.has(overrideKey)
+        ? overrides.get(overrideKey) ?? null
+        : normalizeHexColor(cast.get(character)?.color);
+      addColor(color, character, 1);
+    }
+  }
+  for (const row of rows) {
+    if (seenInScript.has(row.character) || row.takes === 0) continue;
+    addColor(row.color, row.character, row.takes);
   }
 
   const actors: ActorTotal[] = Array.from(actorGroups.entries())
@@ -348,6 +380,7 @@ function buildEstadillo(
   const colors: ColorTotal[] = Array.from(colorGroups.entries())
     .map(([color, entry]) => ({
       color,
+      label: color ? colorLabels[color]?.trim() || null : null,
       takes: entry.takes,
       characters: Array.from(entry.characters),
     }))
@@ -449,6 +482,7 @@ export const initialSnapshot = analyzeLocally({
   cast: [],
   marks: [],
   cellColors: [],
+  colorLabels: {},
   takeStates: {},
   revisionPolicy: "latest",
 });
