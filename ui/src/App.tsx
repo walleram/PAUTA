@@ -1118,7 +1118,12 @@ function StudioApp() {
             />
           ) : null}
           {!showWelcome && view === "editor" ? (
-            <EditorView layout={layout} onToggleLayout={toggleLayout} onNavigate={changeView} />
+            <EditorView
+              layout={layout}
+              onToggleLayout={toggleLayout}
+              onNavigate={changeView}
+              onLoadScript={() => void loadScript()}
+            />
           ) : null}
           {!showWelcome && view === "graph" ? <GraphView layout={layout} /> : null}
           {!showWelcome && view === "estadillo" ? <EstadilloView /> : null}

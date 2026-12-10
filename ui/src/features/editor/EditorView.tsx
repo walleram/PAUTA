@@ -79,9 +79,11 @@ interface EditorViewProps {
   layout: LayoutMode;
   onToggleLayout: () => void;
   onNavigate?: (view: ViewId) => void;
+  /** Abre el diálogo de carga de guion (MR2/RTF/TXT/SRT). */
+  onLoadScript?: () => void;
 }
 
-export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewProps) {
+export function EditorView({ layout, onToggleLayout, onNavigate, onLoadScript }: EditorViewProps) {
   const {
     snapshot,
     scriptText,
@@ -1060,6 +1062,15 @@ export function EditorView({ layout, onToggleLayout, onNavigate }: EditorViewPro
                   Capturar TC · {currentTimecode}
                 </button>
               ) : null}
+              <button
+                type="button"
+                onClick={() => onLoadScript?.()}
+                className="inline-flex items-center gap-1 rounded border border-[#c7cdd6] bg-white px-1.5 py-0.5 font-mono text-[9px] text-[#2a2d31] hover:bg-[#f7f8fa]"
+                title="Cargar guion MR2 / RTF / TXT… (⌘⇧O)"
+              >
+                <Icon name="editor" size={10} />
+                Cargar guion…
+              </button>
               <button
                 type="button"
                 onClick={() => setAutoScroll(!autoScroll)}
