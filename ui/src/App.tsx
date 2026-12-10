@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppMenu } from "./components/AppMenu";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
 import { BackupDialog } from "./components/BackupDialog";
+import { ConfirmUnsavedDialog } from "./components/ConfirmUnsavedDialog";
 import { ImportPreviewDialog } from "./components/ImportPreviewDialog";
 import { SplashScreen } from "./components/SplashScreen";
 import { StatusBar } from "./components/StatusBar";
@@ -83,6 +84,7 @@ function StudioApp() {
     snapshot,
     activeTake,
     saveState,
+    isDirty,
     message,
     notify,
     save,
@@ -128,14 +130,20 @@ function StudioApp() {
   const [layout, setLayout] = useState<LayoutMode>(getInitialLayout);
   const [sidebarVisible, setSidebarVisible] = useState(getInitialSidebarVisible);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [pendingAction, setPendingAction] = useState<"close-project" | "quit" | null>(null);
   const [pautadoMode, setPautadoMode] = useState<"adaptive" | "character" | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
   const [importPreview, setImportPreview] = useState<ImportDto | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileModeRef = useRef<"project" | "script">("project");
-  const saveStateRef = useRef(saveState);
+  const isDirtyRef = useRef(isDirty);
+  const confirmResolversRef = useRef<Array<(value: boolean) => void>>([]);
   const allowCloseRef = useRef(false);
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -223,11 +231,51 @@ function StudioApp() {
     return true;
   };
 
+  /** Resuelve todas las esperas pendientes del diálogo de cambios sin guardar. */
+  const resolveConfirm = useCallback((value: boolean) => {
+    const resolvers = confirmResolversRef.current;
+    confirmResolversRef.current = [];
+    setConfirmOpen(false);
+    setConfirmBusy(false);
+    for (const resolve of resolvers) resolve(value);
+  }, []);
+
+  /**
+   * Diálogo reutilizable de protección de cambios sin guardar.
+   *
+   * Devuelve `true` si se puede continuar (no había cambios, el usuario guardó
+   * con éxito o eligió "No guardar") y `false` si cancela o falla el guardado.
+   */
+  const confirmUnsavedChanges = useCallback((): Promise<boolean> => {
+    if (!isDirtyRef.current) return Promise.resolve(true);
+    // Si ya hay un aviso abierto, la nueva operación se cancela para no
+    // encadenar acciones sobre el mismo diálogo.
+    if (confirmResolversRef.current.length > 0) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      confirmResolversRef.current.push(resolve);
+      setConfirmOpen(true);
+    });
+  }, []);
+
+  const handleConfirmSave = async () => {
+    setConfirmBusy(true);
+    const saved = projectPath?.toLowerCase().endsWith(".mr2x")
+      ? await saveMr2x()
+      : await saveProjectToDisk(false);
+    // Si el usuario cancela el diálogo de archivo o falla la escritura, se
+    // detiene la operación y se devuelve `false`.
+    resolveConfirm(saved);
+  };
+
+  const handleConfirmDiscard = () => resolveConfirm(true);
+  const handleConfirmCancel = () => resolveConfirm(false);
+
   const openMr2x = async () => {
     if (!isTauri) {
       notify("La apertura .mr2x está disponible en la app de escritorio");
       return;
     }
+    if (!(await confirmUnsavedChanges())) return;
     const path = await mr2xOpenDialog();
     if (!path) return;
     const project = await mr2xLoad(path);
@@ -391,7 +439,8 @@ function StudioApp() {
     notify(`Exportado ${format.toUpperCase()} · ${dto.path} · ${Math.round(dto.bytes / 1024)} KB`);
   };
 
-  const openPath = async (path: string) => {
+  const openPath = async (path: string, alreadyConfirmed = false) => {
+    if (!alreadyConfirmed && !(await confirmUnsavedChanges())) return;
     if (path.toLowerCase().endsWith(".mr2x")) {
       const project = await mr2xLoad(path);
       if (project) {
@@ -425,12 +474,14 @@ function StudioApp() {
     }
   };
 
-  const openProjectFile = () => {
+  const openProjectFile = async () => {
     if (isTauri) {
-      void projectOpenDialog().then((path) => {
-        if (path) void openPath(path);
-      });
+      if (!(await confirmUnsavedChanges())) return;
+      const path = await projectOpenDialog();
+      if (path) await openPath(path, true);
     } else {
+      // En navegador el diálogo nativo no existe: se confirma al recibir el
+      // archivo, justo antes de reemplazar el proyecto actual.
       fileModeRef.current = "project";
       fileInputRef.current?.click();
     }
@@ -449,20 +500,36 @@ function StudioApp() {
         unlisten = dispose;
       });
     });
-    return () => unlisten?.();
+    // Arrastrar un `.pauta`/`.mr2`/guion sobre la ventana también pasa por
+    // el mismo aviso de cambios sin guardar.
+    let unlistenDrop: (() => void) | undefined;
+    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+      void getCurrentWindow()
+        .onDragDropEvent((event) => {
+          if (event.payload.type !== "drop") return;
+          const path = event.payload.paths[0];
+          if (path) void openPath(path);
+        })
+        .then((dispose) => {
+          unlistenDrop = dispose;
+        });
+    });
+    return () => {
+      unlisten?.();
+      unlistenDrop?.();
+    };
     // Solo al montar: la apertura externa usa el estado inicial del estudio.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadScript = () => {
+  const loadScript = async () => {
     if (isTauri) {
-      void (async () => {
-        const dto = await scriptOpenDialog();
-        if (!dto) return;
-        openProject(dto.text, dto.name, dto.title);
-        setProjectPath(null);
-        setView("editor");
-      })();
+      if (!(await confirmUnsavedChanges())) return;
+      const dto = await scriptOpenDialog();
+      if (!dto) return;
+      openProject(dto.text, dto.name, dto.title);
+      setProjectPath(null);
+      setView("editor");
     } else {
       fileModeRef.current = "script";
       fileInputRef.current?.click();
@@ -486,64 +553,51 @@ function StudioApp() {
     }
   };
 
-  const requestQuit = () => {
-    if (saveState === "dirty") {
-      setPendingAction("quit");
-    } else {
-      forceQuit();
-    }
+  const requestQuit = async () => {
+    if (!(await confirmUnsavedChanges())) return;
+    forceQuit();
   };
 
-  const requestCloseProject = () => {
-    if (saveState === "dirty") {
-      setPendingAction("close-project");
-    } else {
-      closeProject();
-    }
+  const requestNewProject = async () => {
+    if (!(await confirmUnsavedChanges())) return;
+    newProject();
   };
 
-  const executePendingAction = () => {
-    const action = pendingAction;
-    setPendingAction(null);
-    if (action === "close-project") {
-      closeProject();
-    } else if (action === "quit") {
-      forceQuit();
-    }
+  const requestLoadDemo = async () => {
+    if (!(await confirmUnsavedChanges())) return;
+    loadDemo();
   };
 
-  const saveBeforeClosing = async () => {
-    const saved = projectPath?.toLowerCase().endsWith(".mr2x")
-      ? await saveMr2x()
-      : await saveProjectToDisk(false);
-    if (saved) executePendingAction();
+  const requestCloseProject = async () => {
+    if (!(await confirmUnsavedChanges())) return;
+    closeProject();
   };
-
-  useEffect(() => {
-    saveStateRef.current = saveState;
-  }, [saveState]);
 
   useEffect(() => {
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
       void getCurrentWindow()
-        .onCloseRequested((event) => {
-          if (!allowCloseRef.current && saveStateRef.current === "dirty") {
-            event.preventDefault();
-            setPendingAction("quit");
-          }
+        .onCloseRequested(async (event) => {
+          // Sin cambios pendientes (o cierre ya autorizado) la ventana se
+          // cierra como siempre.
+          if (allowCloseRef.current || !isDirtyRef.current) return;
+          event.preventDefault();
+          const confirmed = await confirmUnsavedChanges();
+          if (!confirmed) return;
+          allowCloseRef.current = true;
+          await getCurrentWindow().close();
         })
         .then((dispose) => {
           unlisten = dispose;
         });
     });
     return () => unlisten?.();
-  }, []);
+  }, [confirmUnsavedChanges]);
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (saveStateRef.current !== "dirty") return;
+      if (!isDirtyRef.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -647,13 +701,13 @@ function StudioApp() {
       }
       if (key === "n") {
         event.preventDefault();
-        newProject();
+        void requestNewProject();
       } else if (key === "o" && event.shiftKey) {
         event.preventDefault();
-        loadScript();
+        void loadScript();
       } else if (key === "o") {
         event.preventDefault();
-        openProjectFile();
+        void openProjectFile();
       } else if (key === "s" && event.shiftKey) {
         event.preventDefault();
         saveAs();
@@ -670,7 +724,7 @@ function StudioApp() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [newProject, saveAs, projectInfo, saveProject, openProjectFile, loadScript, undoScript, redoScript]);
+  }, [requestNewProject, saveAs, projectInfo, saveProject, openProjectFile, loadScript, undoScript, redoScript]);
 
   const commands = useMemo<PaletteCommand[]>(() => {
     const go = (id: ViewId) => () => changeView(id);
@@ -770,13 +824,13 @@ function StudioApp() {
         label: "Nuevo proyecto",
         group: "Proyecto",
         shortcut: "⌘N",
-        run: newProject,
+        run: () => void requestNewProject(),
       },
       {
         id: "project.demo",
         label: "Cargar proyecto de ejemplo",
         group: "Proyecto",
-        run: loadDemo,
+        run: () => void requestLoadDemo(),
       },
       {
         id: "project.open",
@@ -918,7 +972,7 @@ function StudioApp() {
           notify("⌘⇧M vista clásica/estudio · ⌘⇧B menú lateral · 0 take · F1–F12 macros · F2 modo TC · F11 ir a TC · 7/9/8 loop · ⌘K paleta"),
       },
     ];
-  }, [layout, notify, refresh, save, sidebarVisible, newProject, loadDemo, closeProject, saveAs, projectInfo, openProjectFile, saveProject, loadScript, requestCloseProject, openMr2x, saveMr2x, runExport, exportLegacy, snapshot.takes, snapshot.characters, selectTake, canUndo, canRedo, undoScript, redoScript]);
+  }, [layout, notify, refresh, save, sidebarVisible, requestNewProject, requestLoadDemo, closeProject, saveAs, projectInfo, openProjectFile, saveProject, loadScript, requestCloseProject, openMr2x, saveMr2x, runExport, exportLegacy, snapshot.takes, snapshot.characters, selectTake, canUndo, canRedo, undoScript, redoScript]);
 
   const missing = snapshot.counters.missingTc;
   const withoutActor = snapshot.graph.rows.filter((row) => !row.actor.trim()).length;
@@ -967,11 +1021,11 @@ function StudioApp() {
       <AppMenu
         layout={layout}
         sidebarVisible={sidebarVisible}
-        onNewProject={newProject}
+        onNewProject={requestNewProject}
         onOpenProject={openProjectFile}
         onOpenMr2x={() => void openMr2x()}
         onLoadScript={loadScript}
-        onLoadDemo={loadDemo}
+        onLoadDemo={requestLoadDemo}
         onSaveProject={saveProject}
         onSaveAs={saveAs}
         onSaveMr2x={() => void saveMr2x()}
@@ -1007,21 +1061,26 @@ function StudioApp() {
         onChange={(event) => {
           const file = event.target.files?.[0];
           if (!file) return;
-          const lower = file.name.toLowerCase();
-          if (fileModeRef.current === "project" || lower.endsWith(".pta")) {
-            void file.text().then((content) => {
+          const input = event.target;
+          void (async () => {
+            if (!(await confirmUnsavedChanges())) {
+              input.value = "";
+              return;
+            }
+            const lower = file.name.toLowerCase();
+            if (fileModeRef.current === "project" || lower.endsWith(".pta")) {
+              const content = await file.text();
               importProject(content, null);
               setView("editor");
-            });
-          } else if (lower.endsWith(".mr2") || lower.endsWith(".rtf")) {
-            notify("La carga de MR2/RTF está disponible en la app de escritorio");
-          } else {
-            void file.text().then((text) => {
+            } else if (lower.endsWith(".mr2") || lower.endsWith(".rtf")) {
+              notify("La carga de MR2/RTF está disponible en la app de escritorio");
+            } else {
+              const text = await file.text();
               openProject(text, file.name);
               setView("editor");
-            });
-          }
-          event.target.value = "";
+            }
+            input.value = "";
+          })();
         }}
       />
 
@@ -1044,7 +1103,7 @@ function StudioApp() {
         <main className="flex min-w-0 flex-1 flex-col">
           {showWelcome ? (
             <WelcomeScreen
-              onNewProject={newProject}
+              onNewProject={requestNewProject}
               onLoadScript={loadScript}
               onOpenProject={openProjectFile}
               onLoadVideo={(file) => {
@@ -1055,7 +1114,7 @@ function StudioApp() {
                 void openVlc();
                 setView("editor");
               }}
-              onLoadDemo={loadDemo}
+              onLoadDemo={requestLoadDemo}
               vlcAvailable={isTauri}
             />
           ) : null}
@@ -1097,35 +1156,14 @@ function StudioApp() {
         onClose={() => setPautadoMode(null)}
       />
 
-      {pendingAction ? (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 px-4 backdrop-blur-[6px]">
-          <div role="dialog" aria-modal="true" aria-label="Guardar cambios" className="w-full max-w-[430px] rounded-xl border border-line-strong bg-surface-2 p-5 shadow-dialog">
-            <div className="pt-label">Proyecto sin guardar</div>
-            <h2 className="mt-1 text-[16px] font-semibold text-ink">
-              {pendingAction === "quit" ? "¿Guardar antes de salir?" : "¿Guardar antes de cerrar el proyecto?"}
-            </h2>
-            <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
-              Hay cambios sin guardar en <span className="font-medium text-ink-2">{snapshot.title}</span>.
-              Elige guardar el proyecto `.PTA`, descartar los cambios o cancelar.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="pt-button h-8 px-3" onClick={() => setPendingAction(null)}>
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="pt-button h-8 px-3 text-danger"
-                onClick={() => executePendingAction()}
-              >
-                No guardar
-              </button>
-              <button type="button" className="pt-button-primary h-8 px-4" onClick={() => void saveBeforeClosing()}>
-                Guardar
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmUnsavedDialog
+        open={confirmOpen}
+        projectTitle={snapshot.title}
+        busy={confirmBusy}
+        onSave={() => void handleConfirmSave()}
+        onDiscard={handleConfirmDiscard}
+        onCancel={handleConfirmCancel}
+      />
 
       {saveState === "saving" ? (
         <div className="pointer-events-none fixed bottom-10 right-4 rounded-md border border-line bg-surface-2 px-3 py-2 text-[10px] text-ink-2 shadow-panel">

@@ -90,6 +90,12 @@ interface StudioContextValue {
   dubCard: DubCardData | null;
   buildDubCard: (limit: number) => void;
   saveState: SaveState;
+  /**
+   * Bandera booleana centralizada de cambios sin guardar. Se deriva del estado
+   * canónico `saveState` para que el indicador "• Sin guardar" de la barra
+   * superior y la protección de cierre nunca puedan desincronizarse.
+   */
+  isDirty: boolean;
   save: () => void;
   hasProject: boolean;
   newProject: () => void;
@@ -720,7 +726,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const title =
         titleOverride?.trim() || fileName.replace(/\.[^.]+$/, "").trim() || "PROYECTO ABIERTO";
       resetProject(title, "Proyecto abierto", text);
-      setSaveState("dirty");
+      // Un proyecto recién abierto (o un guion inicial limpio) no tiene
+      // cambios pendientes: el indicador arranca en "Guardado".
+      setSaveState("saved");
       notify(`Proyecto abierto: ${fileName}`);
     },
     [notify, resetProject],
@@ -952,7 +960,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
     createBackup();
     window.setTimeout(() => {
-      setSaveState("saved");
+      // No se pisa un `dirty` que haya aparecido mientras se guardaba: el
+      // snapshot escrito ya sería antiguo y hay cambios reales pendientes.
+      setSaveState((current) => (current === "saving" ? "saved" : current));
       notify("Proyecto guardado · snapshot local creado");
     }, 420);
   }, [agenda, cast, createBackup, fps, dropFrame, marks, cellColors, notify, projectSubtitle, projectTitle, revisionPolicy, scriptText, settingsContent, takeStates, team, tcOffsetFrames, tcOffsetSource, videoPath]);
@@ -1173,6 +1183,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
   }, [localSnapshot, request, notify]);
 
+  // Fuente única de verdad: cualquier mutación real del proyecto llama a
+  // `setSaveState("dirty")`; guardar/abrir/crear lo devuelve a `saved`.
+  const isDirty = saveState === "dirty";
+
   const value: StudioContextValue = {
     snapshot,
     scriptText,
@@ -1218,6 +1232,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     dubCard,
     buildDubCard,
     saveState,
+    isDirty,
     save,
     hasProject,
     newProject,
@@ -1232,7 +1247,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     message,
     notify,
     revisionPolicy,
-    setRevisionPolicy,
+    setRevisionPolicy: (policy: "latest" | "all" | "base") => {
+      setRevisionPolicy(policy);
+      setSaveState("dirty");
+    },
     refresh,
     macros: insertMacros,
     settings: snapshot.settings,
