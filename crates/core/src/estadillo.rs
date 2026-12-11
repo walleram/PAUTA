@@ -226,7 +226,10 @@ impl Estadillo {
         for color in &self.colors {
             output.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\r\n",
-                color.color.as_deref().unwrap_or("Sin color"),
+                color
+                    .color
+                    .as_deref()
+                    .unwrap_or("Sin asignar / Pendientes de convocatoria"),
                 color.label.as_deref().unwrap_or(""),
                 color.takes,
                 color.take_keys.join(" "),

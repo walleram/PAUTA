@@ -421,7 +421,7 @@ export function EstadilloView() {
                   </span>
                 </td>
                 <td className="px-3 py-2 font-mono text-ink-2">
-                  {meta?.name ?? "Sin color"}
+                  {meta?.name ?? "Sin asignar / Pendientes de convocatoria"}
                 </td>
                 <td className="px-3 py-2 text-ink-2">{color.label?.trim() || "—"}</td>
                 <td className="px-3 py-2 text-ink-2">{color.characters.join(" · ")}</td>

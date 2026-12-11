@@ -39,7 +39,7 @@ import {
   type ImportDto,
 } from "./lib/ipc";
 import { downloadText, slug } from "./lib/download";
-import { chartColorForIndex, normalizeHexColor } from "./constants/chartColors";
+import { normalizeHexColor } from "./constants/chartColors";
 import { formatTimecode, fpsValue, parseTimecode } from "./lib/timecode";
 import { StudioProvider, useStudio } from "./state/StudioContext";
 import { PlayerProvider, usePlayer } from "./state/PlayerContext";
@@ -349,10 +349,10 @@ function StudioApp() {
       mixer: dto.mixer,
     });
     setCast(
-      dto.cast.map((member, index) => ({
+      dto.cast.map((member) => ({
         character: member.character,
         actor: member.actor,
-        color: normalizeHexColor(member.color) ?? chartColorForIndex(index),
+        color: normalizeHexColor(member.color),
         pending: member.pending,
         takes: member.takes,
       })),

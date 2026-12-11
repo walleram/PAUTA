@@ -17,7 +17,7 @@ import {
   insertMacros,
 } from "../data/demo";
 import { analyzeLocally, initialSnapshot, markKey, updateSnapshotMark } from "../lib/analysis";
-import { chartColorForIndex, normalizeHexColor } from "../constants/chartColors";
+import { normalizeHexColor } from "../constants/chartColors";
 import {
   fpsValue,
   framesToTimecode,
@@ -95,6 +95,8 @@ interface StudioContextValue {
   /** Leyenda de colores (`#rrggbb -> nombre opcional`). */
   colorLabels: Record<string, string>;
   setColorLabel: (hex: string, label: string) => void;
+  /** Deja toda la matriz sin color de convocatoria (personajes y celdas). */
+  clearAllChartColors: () => void;
   agenda: Convocation[];
   setAgenda: (agenda: Convocation[]) => void;
   agendaPlan: AgendaPlan;
@@ -585,7 +587,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         {
           character,
           actor,
-          color: chartColorForIndex(current.length),
+          color: null,
           pending: 0,
         },
       ];
@@ -670,6 +672,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         : Object.fromEntries(
             Object.entries(current.colorLabels).filter(([key]) => key !== normalized),
           ),
+    }));
+    setSaveState("dirty");
+  }, []);
+
+  const clearAllChartColors = useCallback(() => {
+    setCast((current) => current.map((member) => ({ ...member, color: null })));
+    setCellColors({});
+    setColorLabels({});
+    setSnapshot((current) => ({
+      ...current,
+      colorLabels: {},
+      characters: current.characters.map((member) => ({ ...member, color: null })),
+      graph: {
+        ...current.graph,
+        rows: current.graph.rows.map((row) => ({
+          ...row,
+          color: null,
+          cellColors: {},
+        })),
+      },
+      estadillo: {
+        ...current.estadillo,
+        rows: current.estadillo.rows.map((row) => ({ ...row, color: null })),
+        colors: [],
+      },
     }));
     setSaveState("dirty");
   }, []);
@@ -937,12 +964,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setScriptTextState(sanitizeScriptText(data.script));
         setCast(
           Array.isArray(data.cast)
-            ? (data.cast as CastMember[]).map((member, index) => ({
+            ? (data.cast as CastMember[]).map((member) => ({
                 ...member,
-                color:
-                  member.color === null
-                    ? null
-                    : normalizeHexColor(member.color) ?? chartColorForIndex(index),
+                color: normalizeHexColor(member.color),
               }))
             : [],
         );
@@ -1238,13 +1262,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setScriptTextState(sanitizeScriptText(project.script || ""));
     setSettingsContent(project.settings || "");
     setCast(
-      (project.cast || []).map((member, index) => ({
+      (project.cast || []).map((member) => ({
         character: member.character,
         actor: member.actor || "",
-        color:
-          member.color === null || member.color === ""
-            ? null
-            : normalizeHexColor(member.color) ?? chartColorForIndex(index),
+        color: normalizeHexColor(member.color),
         pending: member.pending || 0,
         takes: member.takes,
       })),
@@ -1430,6 +1451,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setCellColor,
     colorLabels,
     setColorLabel,
+    clearAllChartColors,
     agenda,
     setAgenda: (value: Convocation[]) => {
       setAgenda(value);

@@ -378,8 +378,12 @@ fn write_color_totals_sheet(
                     .map_err(writer)?;
             }
             None => {
-                sheet.write_string(row, 0, "Sin color").map_err(writer)?;
-                sheet.write_string(row, 1, "Sin color").map_err(writer)?;
+                sheet
+                    .write_string(row, 0, "Sin asignar")
+                    .map_err(writer)?;
+                sheet
+                    .write_string(row, 1, "Pendientes de convocatoria")
+                    .map_err(writer)?;
             }
         }
         sheet

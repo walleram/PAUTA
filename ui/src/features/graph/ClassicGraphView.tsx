@@ -3,6 +3,7 @@ import { Icon } from "../../components/Icons";
 import { SeriesCastControls } from "../../components/SeriesCastControls";
 import { useStudio } from "../../state/StudioContext";
 import {
+  chartCellColor,
   chartColorMeta,
   effectiveChartColor,
   getColorLabel,
@@ -46,6 +47,7 @@ export function ClassicGraphView() {
     setCellColor,
     colorLabels,
     setColorLabel,
+    clearAllChartColors,
     refresh,
     notify,
   } = useStudio();
@@ -203,7 +205,10 @@ export function ClassicGraphView() {
       "(Preparado para copiar y pegar en Excel con columnas separadas)",
       "",
       ...Array.from(byColor.entries()).map(([color, entries]) => {
-        const label = getColorLabel(color, colorLabels);
+        const label =
+          color === "sin-color"
+            ? "Sin asignar / Pendientes de convocatoria"
+            : getColorLabel(color, colorLabels);
         return `COLOR SELECCIONADO · ${label}${
           color === "sin-color" ? "" : ` · ${color}`
         }\n${entries
@@ -249,13 +254,16 @@ export function ClassicGraphView() {
   const renderCell = (row: GraphRow, key: string) => {
     const mark = row.marks[key];
     const cellColor = row.cellColors?.[key] ?? null;
-    const effectiveColor = effectiveChartColor(row.color, cellColor);
+    const effectiveColor = chartCellColor(row.color, cellColor, mark !== undefined);
+    const colorLabel = effectiveColor
+      ? getColorLabel(effectiveColor, colorLabels)
+      : "Sin asignar / Pendientes de convocatoria";
     const meta = chartColorMeta(effectiveColor);
     return (
       <button
         type="button"
-        title={`${row.character} · TAKE ${key} · ${mark ?? "sin marca"} · ${getColorLabel(effectiveColor, colorLabels)}`}
-        aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"}`}
+        title={`${row.character} · TAKE ${key} · ${mark ?? "sin marca"} · ${colorLabel}`}
+        aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"} · ${colorLabel}`}
         onPointerDown={(event) => painter.onPointerDown(row.character, key, event)}
         onPointerEnter={() => painter.onPointerEnter(row.character, key)}
         onKeyDown={(event) => painter.onKeyDown(row.character, key, event)}
@@ -428,6 +436,24 @@ export function ClassicGraphView() {
         <span className="text-[#8c8c88]">|</span>
         <button type="button" className="hover:underline" onClick={() => setReport("colors")}>
           Recuento
+        </button>
+        <span className="text-[#8c8c88]">|</span>
+        <button
+          type="button"
+          className="text-[#9b2c2c] hover:underline"
+          onClick={() => {
+            if (
+              window.confirm(
+                "¿Limpiar todos los colores de El Gráfico? Se desasignarán personajes y celdas.",
+              )
+            ) {
+              clearAllChartColors();
+              notify("Colores de El Gráfico limpiados");
+            }
+          }}
+          title="Quitar todos los colores de convocatoria del proyecto"
+        >
+          Limpiar colores
         </button>
         <span className="text-[#8c8c88]">|</span>
         <div className="flex overflow-hidden border border-[#8c8c88] text-[9px]">

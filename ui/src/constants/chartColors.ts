@@ -141,13 +141,8 @@ export function chartColorMeta(hex: string | null | undefined): PaletteColor | n
   };
 }
 
-/** Primeros ocho colores clásicos; se usan para asignar reparto nuevo. */
+/** Primeros ocho colores clásicos (referencia de paleta, no asignación automática). */
 export const DEFAULT_CHARACTER_COLORS = CHART_COLORS.slice(0, 8).map((color) => color.hex);
-
-/** Color estable para una posición del reparto. */
-export function chartColorForIndex(index: number): string {
-  return CHART_COLORS[index % CHART_COLORS.length]?.hex ?? "#64748b";
-}
 
 /** Nombre legible: etiqueta de leyenda, nombre del catálogo o el propio hex. */
 export function getColorLabel(
@@ -167,6 +162,22 @@ export function effectiveChartColor(
   cellColor: string | null | undefined,
 ): string | null {
   return normalizeHexColor(cellColor) ?? normalizeHexColor(characterColor);
+}
+
+/**
+ * Color de pintado de una celda.
+ *
+ * El color del personaje solo se aplica cuando hay intervención en ese take.
+ * Un color de celda explícito siempre pinta, aunque la celda no tenga `X`.
+ */
+export function chartCellColor(
+  characterColor: string | null | undefined,
+  cellColor: string | null | undefined,
+  hasIntervention: boolean,
+): string | null {
+  const explicit = normalizeHexColor(cellColor);
+  if (explicit) return explicit;
+  return hasIntervention ? normalizeHexColor(characterColor) : null;
 }
 
 export const NO_COLOR_LABEL = NO_COLOR.name;

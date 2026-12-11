@@ -47,7 +47,7 @@ pub use breakdown::{
     BreakdownStats,
 };
 pub use color::{
-    chart_color_at, chart_color_name, color_label, contrast_text_color, hex_to_mr2_color_index,
+    chart_color_name, color_label, contrast_text_color, hex_to_mr2_color_index,
     hex_to_rgb, hex_to_rgb_u32, mr2_color_index_to_hex, normalize_hex_color, relative_luminance,
     ChartColor, CHART_COLORS, CONTRAST_DARK, CONTRAST_LIGHT,
 };

@@ -1,5 +1,5 @@
 import { demoSettings } from "../data/demo";
-import { chartColorForIndex, normalizeHexColor } from "../constants/chartColors";
+import { normalizeHexColor } from "../constants/chartColors";
 import type {
   ActorTotal,
   AnalyzeRequest,
@@ -138,7 +138,7 @@ export function analyzeLocally(request: AnalyzeRequest): ProjectSnapshot {
       castMap.set(character, {
         character,
         actor: "",
-        color: chartColorForIndex(castMap.size),
+        color: null,
         pending: 0,
       });
     }

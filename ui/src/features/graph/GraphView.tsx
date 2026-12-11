@@ -4,6 +4,7 @@ import { SeriesCastControls } from "../../components/SeriesCastControls";
 import { useStudio } from "../../state/StudioContext";
 import { downloadText, slug, toCsv } from "../../lib/download";
 import {
+  chartCellColor,
   chartColorMeta,
   effectiveChartColor,
   getColorLabel,
@@ -38,6 +39,7 @@ function GraphViewStudio() {
     setCellColor,
     colorLabels,
     setColorLabel,
+    clearAllChartColors,
     notify,
     refresh,
   } = useStudio();
@@ -250,6 +252,24 @@ function GraphViewStudio() {
             <Icon name="download" size={12} />
             CSV
           </button>
+          <button
+            type="button"
+            className="pt-button h-7 px-2 text-danger"
+            onClick={() => {
+              if (
+                window.confirm(
+                  "¿Limpiar todos los colores de El Gráfico? Se desasignarán personajes y celdas.",
+                )
+              ) {
+                clearAllChartColors();
+                notify("Colores de El Gráfico limpiados");
+              }
+            }}
+            title="Quitar todos los colores de convocatoria del proyecto"
+          >
+            <Icon name="close" size={11} />
+            Limpiar colores
+          </button>
           <button type="button" className="pt-button h-7 px-2" onClick={() => setCastOpen((value) => !value)}>
             <Icon name="users" size={12} />
             Cast
@@ -376,15 +396,22 @@ function GraphViewStudio() {
                     <td className="px-2 py-1.5 text-center font-mono text-ink-3">{pageAppearances(row)}</td>
                     {pagedTakeKeys.map((key) => {
                       const mark = row.marks[key];
+                      const hasIntervention = mark !== undefined;
                       const cellColor = row.cellColors?.[key] ?? null;
-                      const effectiveColor = effectiveChartColor(row.color, cellColor);
+                      const effectiveColor = chartCellColor(
+                        row.color,
+                        cellColor,
+                        hasIntervention,
+                      );
+                      const colorLabel = effectiveColor
+                        ? getColorLabel(effectiveColor, colorLabels)
+                        : "Sin asignar / Pendientes de convocatoria";
                       const meta = chartColorMeta(effectiveColor);
-                      const painted = Boolean(effectiveColor);
                       return (
                         <td key={key} className="border-l border-line/60 p-0 text-center">
                           <button
                             type="button"
-                            aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"} · ${getColorLabel(effectiveColor, colorLabels)}`}
+                            aria-label={`${row.character} · take ${key} · ${mark ?? "sin marca"} · ${colorLabel}`}
                             onPointerDown={(event) => painter.onPointerDown(row.character, key, event)}
                             onPointerEnter={() => painter.onPointerEnter(row.character, key)}
                             onKeyDown={(event) => painter.onKeyDown(row.character, key, event)}
@@ -398,7 +425,11 @@ function GraphViewStudio() {
                             }}
                             className={[
                               "flex h-7 w-full touch-none select-none items-center justify-center font-mono transition-colors",
-                              painted ? "hover:brightness-110" : "text-ink-3/25 hover:bg-surface-3",
+                              effectiveColor
+                                ? "hover:brightness-110"
+                                : hasIntervention
+                                  ? "text-ink hover:bg-surface-3"
+                                  : "text-ink-3/25 hover:bg-surface-3",
                             ].join(" ")}
                             style={
                               effectiveColor
@@ -408,7 +439,7 @@ function GraphViewStudio() {
                                   }
                                 : undefined
                             }
-                            title={`${row.character} × ${key} · ${mark ?? "sin marca"} · ${getColorLabel(effectiveColor, colorLabels)} · ${
+                            title={`${row.character} × ${key} · ${mark ?? "sin marca"} · ${colorLabel} · ${
                               paintMode === "color"
                                 ? "arrastra para pintar, clic derecho borra"
                                 : `arrastra para marcar ${selectedMark}, clic derecho limpia`

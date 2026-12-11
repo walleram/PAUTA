@@ -120,14 +120,6 @@ pub fn contrast_text_color(value: &str) -> &'static str {
     }
 }
 
-/// Color del catálogo para una posición estable (asignación por defecto).
-pub fn chart_color_at(index: usize) -> &'static str {
-    CHART_COLORS
-        .get(index % CHART_COLORS.len())
-        .map(|color| color.hex)
-        .unwrap_or("#64748b")
-}
-
 /// Nombre legible de un color del catálogo.
 pub fn chart_color_name(value: &str) -> Option<&'static str> {
     let normalized = normalize_hex_color(value)?;
@@ -220,10 +212,8 @@ mod tests {
     }
 
     #[test]
-    fn default_palette_is_stable() {
-        assert_eq!(chart_color_at(0), "#00b050");
-        assert_eq!(chart_color_at(15), "#64748b");
-        assert_eq!(chart_color_at(16), "#00b050");
+    fn palette_names_resolve() {
         assert_eq!(chart_color_name("#00B050"), Some("Verde"));
+        assert_eq!(chart_color_name("#64748B"), Some("Pizarra"));
     }
 }

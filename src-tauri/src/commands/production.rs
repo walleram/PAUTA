@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pauta_core::{
-    chart_color_at, effective_indices, normalize_hex_color, parse_script, select_actors, CastIndex,
-    CastMember, DubCardActor, Estadillo, Fps, GraphMark, GraphMatrix, LegacySettings, ParseOptions,
+    effective_indices, normalize_hex_color, parse_script, select_actors, CastIndex, CastMember,
+    DubCardActor, Estadillo, Fps, GraphMark, GraphMatrix, LegacySettings, ParseOptions,
     RevisionPolicy, Script, ScriptLineKind, ScriptStats, TakeKey,
 };
 use serde::{Deserialize, Serialize};
@@ -426,7 +426,6 @@ pub(crate) fn build_cast(script: &Script, input: &[CastInput]) -> CastIndex {
                 continue;
             }
             let supplied = by_character.get(character.as_str()).copied();
-            let index = seen.len().saturating_sub(1);
             let script_takes = counts.get(character).copied().unwrap_or(0) as u32;
             members.push(CastMember {
                 character: character.clone(),
@@ -437,11 +436,10 @@ pub(crate) fn build_cast(script: &Script, input: &[CastInput]) -> CastIndex {
                     supplied.and_then(|member| member.takes).unwrap_or(0)
                 },
                 pending: supplied.and_then(|member| member.pending).unwrap_or(0),
-                color: match supplied.and_then(|member| member.color.as_deref()) {
-                    Some(raw) if raw.trim().is_empty() => None,
-                    Some(raw) => normalize_hex_color(raw),
-                    None => Some(chart_color_at(index).to_owned()),
-                },
+                color: supplied
+                    .and_then(|member| member.color.as_deref())
+                    .filter(|raw| !raw.trim().is_empty())
+                    .and_then(normalize_hex_color),
                 is_subtitle: script.options.subtitle_names.iter().any(|name| name == character),
             });
         }
@@ -453,18 +451,17 @@ pub(crate) fn build_cast(script: &Script, input: &[CastInput]) -> CastIndex {
         if seen.contains(&member.character) {
             continue;
         }
-        let index = seen.len();
         seen.insert(member.character.clone());
         members.push(CastMember {
             character: member.character.clone(),
             actor: member.actor.clone(),
             takes: member.takes.unwrap_or(0),
             pending: member.pending.unwrap_or(0),
-            color: match member.color.as_deref() {
-                Some(raw) if raw.trim().is_empty() => None,
-                Some(raw) => normalize_hex_color(raw),
-                None => Some(chart_color_at(index).to_owned()),
-            },
+            color: member
+                .color
+                .as_deref()
+                .filter(|raw| !raw.trim().is_empty())
+                .and_then(normalize_hex_color),
             is_subtitle: script
                 .options
                 .subtitle_names
@@ -1101,6 +1098,19 @@ mod tests {
         assert_eq!(snapshot.estadillo.rows.len(), 2);
         assert_eq!(snapshot.dub_card_actors.len(), 2);
         assert!(snapshot.can_round_trip);
+    }
+
+    #[test]
+    fn new_graph_starts_without_automatic_colors() {
+        let snapshot = project_analyze(request()).expect("análisis limpio");
+        assert!(
+            snapshot.graph.rows.iter().all(|row| row.color.is_none()),
+            "los personajes nuevos no deben recibir color automático"
+        );
+        assert!(
+            snapshot.estadillo.rows.iter().all(|row| row.color.is_none()),
+            "el estadillo nuevo no debe recibir color automático"
+        );
     }
 
     #[test]
