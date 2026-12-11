@@ -43,7 +43,7 @@ import { normalizeHexColor } from "./constants/chartColors";
 import { formatTimecode, fpsValue, parseTimecode } from "./lib/timecode";
 import { StudioProvider, useStudio } from "./state/StudioContext";
 import { PlayerProvider, usePlayer } from "./state/PlayerContext";
-import type { LayoutMode, Theme, ViewId } from "./types";
+import type { LayoutMode, RecentProject, Theme, ViewId } from "./types";
 
 const viewLabels: Record<ViewId, string> = {
   editor: "Editor / Vídeo",
@@ -77,6 +77,55 @@ function getInitialSidebarVisible(): boolean {
   const legacy = localStorage.getItem("pauta.sidebarHidden");
   if (legacy !== null) return legacy !== "true";
   return typeof window === "undefined" ? true : window.innerWidth >= 1180;
+}
+
+const RECENT_PROJECTS_KEY = "pauta.recentProjects";
+const MAX_RECENT_PROJECTS = 8;
+
+/** Nombre legible de un archivo de proyecto a partir de su ruta. */
+function projectNameFromPath(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  return name.replace(/\.[^.]+$/, "").trim() || path;
+}
+
+/** Historial persistido de últimos proyectos abiertos. */
+function getInitialRecentProjects(): RecentProject[] {
+  try {
+    const raw = localStorage.getItem(RECENT_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (entry): entry is RecentProject =>
+          typeof entry === "object" &&
+          entry !== null &&
+          typeof (entry as RecentProject).path === "string" &&
+          (entry as RecentProject).path.trim().length > 0,
+      )
+      .map((entry) => ({
+        path: entry.path,
+        title:
+          typeof entry.title === "string" && entry.title.trim()
+            ? entry.title
+            : projectNameFromPath(entry.path),
+        openedAt:
+          typeof entry.openedAt === "number" && Number.isFinite(entry.openedAt)
+            ? entry.openedAt
+            : 0,
+      }))
+      .slice(0, MAX_RECENT_PROJECTS);
+  } catch {
+    return [];
+  }
+}
+
+function persistRecentProjects(projects: RecentProject[]): void {
+  try {
+    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(projects));
+  } catch {
+    // Sin almacenamiento disponible: el historial simplemente no persiste.
+  }
 }
 
 function StudioApp() {
@@ -142,6 +191,38 @@ function StudioApp() {
   const isDirtyRef = useRef(isDirty);
   const confirmResolversRef = useRef<Array<(value: boolean) => void>>([]);
   const allowCloseRef = useRef(false);
+  const [recentProjects, setRecentProjects] = useState<RecentProject[]>(getInitialRecentProjects);
+
+  const recordRecentProject = useCallback((path: string, title: string) => {
+    const cleanPath = path.trim();
+    if (!cleanPath) return;
+    const entry: RecentProject = {
+      path: cleanPath,
+      title: title.trim() || projectNameFromPath(cleanPath),
+      openedAt: Date.now(),
+    };
+    setRecentProjects((current) => {
+      const next = [entry, ...current.filter((item) => item.path !== cleanPath)].slice(
+        0,
+        MAX_RECENT_PROJECTS,
+      );
+      persistRecentProjects(next);
+      return next;
+    });
+  }, []);
+
+  const forgetRecentProject = useCallback((path: string) => {
+    setRecentProjects((current) => {
+      const next = current.filter((item) => item.path !== path);
+      persistRecentProjects(next);
+      return next;
+    });
+  }, []);
+
+  const clearRecentProjects = useCallback(() => {
+    setRecentProjects([]);
+    persistRecentProjects([]);
+  }, []);
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
@@ -198,6 +279,7 @@ function StudioApp() {
     }
     setProjectPath(written);
     save();
+    recordRecentProject(written, snapshot.title);
     notify(`Proyecto guardado: ${written}`);
     return true;
   };
@@ -229,6 +311,7 @@ function StudioApp() {
     }
     setProjectPath(saved.path);
     save();
+    recordRecentProject(saved.path, snapshot.title);
     notify(`Proyecto .mr2x guardado · ${Math.round(saved.bytes / 1024)} KB`);
     return true;
   };
@@ -280,15 +363,7 @@ function StudioApp() {
     if (!(await confirmUnsavedChanges())) return;
     const path = await mr2xOpenDialog();
     if (!path) return;
-    const project = await mr2xLoad(path);
-    if (!project) {
-      notify("No se pudo leer el proyecto .mr2x");
-      return;
-    }
-    loadStoredProject(project);
-    setProjectPath(path);
-    setView("editor");
-    notify(`Proyecto .mr2x abierto: ${project.title || path}`);
+    await openPath(path, true);
   };
 
   const importSrt = async () => {
@@ -441,38 +516,61 @@ function StudioApp() {
     notify(`Exportado ${format.toUpperCase()} · ${dto.path} · ${Math.round(dto.bytes / 1024)} KB`);
   };
 
-  const openPath = async (path: string, alreadyConfirmed = false) => {
-    if (!alreadyConfirmed && !(await confirmUnsavedChanges())) return;
+  const openPath = async (path: string, alreadyConfirmed = false): Promise<boolean> => {
+    if (!alreadyConfirmed && !(await confirmUnsavedChanges())) return false;
     if (path.toLowerCase().endsWith(".mr2x")) {
       const project = await mr2xLoad(path);
       if (project) {
         loadStoredProject(project);
         setProjectPath(path);
         setView("editor");
+        recordRecentProject(path, project.title || projectNameFromPath(path));
         notify(`Proyecto .mr2x abierto: ${project.title || path}`);
-      } else {
-        notify("No se pudo leer el proyecto .mr2x");
+        return true;
       }
-      return;
+      notify("No se pudo leer el proyecto .mr2x");
+      return false;
     }
     if (path.toLowerCase().endsWith(".pta")) {
       const content = await projectRead(path);
       if (content) {
-        importProject(content, path);
-        setView("editor");
-      } else {
-        notify("No se pudo leer el proyecto .PTA");
+        let title = projectNameFromPath(path);
+        try {
+          const parsed = JSON.parse(content) as { title?: unknown };
+          if (typeof parsed.title === "string" && parsed.title.trim()) title = parsed.title.trim();
+        } catch {
+          // Si el JSON no se puede leer, importProject mostrará el error.
+        }
+        const imported = importProject(content, path);
+        if (imported) {
+          setView("editor");
+          recordRecentProject(path, title);
+        }
+        return imported;
       }
-      return;
+      notify("No se pudo leer el proyecto .PTA");
+      return false;
     }
     const dto = await scriptLoadPath(path);
     if (dto) {
       openProject(dto.text, dto.name, dto.title);
       setProjectPath(null);
       setView("editor");
+      recordRecentProject(path, dto.title || projectNameFromPath(path));
       notify(`Guion cargado: ${dto.title}`);
-    } else {
-      notify("No se pudo cargar el guion seleccionado");
+      return true;
+    }
+    notify("No se pudo cargar el guion seleccionado");
+    return false;
+  };
+
+  const openRecentProject = async (path: string) => {
+    const opened = await openPath(path, false);
+    if (!opened) {
+      // La ruta ya no existe o el archivo no es válido: se retira del historial
+      // para no dejar accesos rotos en la pantalla inicial.
+      forgetRecentProject(path);
+      notify("No se pudo abrir el proyecto reciente; se ha quitado del historial");
     }
   };
 
@@ -532,6 +630,7 @@ function StudioApp() {
       openProject(dto.text, dto.name, dto.title);
       setProjectPath(null);
       setView("editor");
+      if (dto.path) recordRecentProject(dto.path, dto.title || projectNameFromPath(dto.path));
     } else {
       fileModeRef.current = "script";
       fileInputRef.current?.click();
@@ -1132,6 +1231,10 @@ function StudioApp() {
               }}
               onLoadDemo={requestLoadDemo}
               vlcAvailable={isTauri}
+              recentProjects={recentProjects}
+              onOpenRecent={(path) => void openRecentProject(path)}
+              onForgetRecent={forgetRecentProject}
+              onClearRecent={clearRecentProjects}
             />
           ) : null}
           {!showWelcome && view === "editor" ? (

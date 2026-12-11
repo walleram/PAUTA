@@ -44,6 +44,13 @@ export interface ProjectTeam {
   mixer: string;
 }
 
+/** Entrada del historial de proyectos recientes de la pantalla inicial. */
+export interface RecentProject {
+  path: string;
+  title: string;
+  openedAt: number;
+}
+
 export type ScriptLineKind =
   | "take"
   | "tc"
